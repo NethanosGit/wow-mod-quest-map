@@ -188,10 +188,14 @@ local function buildQuestPage()
         function() return ns.char.drops end, ns.SetDropsShown)
     setting("DropPaths", "Always show their paths (otherwise only on hover)", "dropPaths", -216)
 
-    header("Icons", -250)
+    header("Quest targets that move (patrols, wanderers, several spawn points)", -250)
+    setting("ObjectiveMarkers", "Mark them on the world map and minimap, for tracked quests", "objectiveMarkers", -264)
+    setting("FollowArrow", "Keep a quest's TomTom waypoint on its target (DragonUI tracker)", "followArrow", -286)
+
+    header("Icons", -320)
     local function legend(texture, label, column, row)
         local line = page:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        line:SetPoint("TOPLEFT", 20 + column * 180, -252 - row * 16)
+        line:SetPoint("TOPLEFT", 20 + column * 180, -322 - row * 16)
         line:SetText("|T" .. texture .. ":14:14|t  " .. label)
     end
     for i, kind in ipairs(ns.KINDS) do
@@ -200,6 +204,7 @@ local function buildQuestPage()
     end
     legend(ns.TURN_IN, "Turn in (all quests)", 1, 5)
     legend("Interface\\AddOns\\QuestMap\\textures\\icons\\available_mobdrop", "Starts from a looted item", 0, 6)
+    legend("Interface\\TargetingFrame\\UI-RaidTargetingIcon_1", "Quest target that moves", 1, 6)
 
     InterfaceOptions_AddCategory(page)
 end

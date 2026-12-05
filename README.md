@@ -85,6 +85,21 @@ What it does:
   chest is on the minimap too (a setting of its own), asked for again every 60 seconds. Counted
   as treasure: chests, footlockers, strongboxes, lockboxes, coffers, trunks and caches whose loot
   isn't only quest items. Needs the module's `T` request.
+- Quest targets that move: creatures your tracked quests need (to kill, or for an item they drop)
+  that patrol, wander far or have several spawn points, and are in no more than 3 places at once
+  (named patrollers and rares, not a group of mobs along a road, whose quest area already covers
+  them). A yellow star marks where the nearest one of each open objective is now, on the world map and the minimap, asked for again every 12
+  seconds and soon after your progress changes. Its tooltip names the creature and the quest, and
+  says whether it is there now, at its spawn point (no player is near it, so it waits there), or
+  dead and respawning (a faded star). Where the rare map shows a creature's skull (and its patrol
+  path), it gets no star there; the waypoint still follows it. Instances are left out. Needs the
+  module's `O` request.
+- With TomTom and DragonUI's objective tracker: setting a quest's TomTom waypoint from the tracker
+  hands it to QuestMap, which moves it onto the quest's moving target and keeps it there (checked
+  every 4 seconds; moved once the target has gone 15 yards), until you arrive, remove it or finish
+  the objective. Quests without a moving target keep the tracker's waypoint. Other add-ons can do
+  the same with `QuestMapAPI.FollowQuest(questID, uid)`. Both are in the QuestMap > Quests
+  settings. `/qm targets` lists the targets the server last sent.
 - With DragonUI (optional dependency): restyles the world map's quest giver and turn-in pins, draws
   Dalaran's quest givers, and adds service icons (trainers, vendors, mailboxes and more) with
   toggles in the map filter menu. The quest giver pins need a DragonUI version that shows this
@@ -138,6 +153,7 @@ Based on upstream commit `3e37483`.
 | Rare spawns, patrol paths and kill marks on the addon's world map. | `Addons/QuestMap` |
 | Quests started by looted items on the addon's world map, with the `I` request that lists the ones you can take. | `src/QuestMap.cpp`, `Addons/QuestMap` |
 | Treasure chests that are up now on the addon's world map, with the `T` request that lists them. | `src/QuestMap.cpp`, `Addons/QuestMap` |
+| Quest targets that move, on the addon's maps and followed by a TomTom waypoint, with the `O` request that says where they are now. | `src/QuestMap.cpp`, `Addons/QuestMap` |
 
 Flags 1 and 2 and the protocol version (1) are unchanged, so clients made for the original module
 keep working.
@@ -150,6 +166,7 @@ keep working.
 | `QuestMap.SaveZoneData` | 1 | Save worked-out spawn zones for later starts. |
 | `QuestMap.MaxPinsPerGiver` | 3 | Pins one giver gets on one zone map at most. |
 | `QuestMap.HideLockedContinents` | 1 | With IP: no givers on continents not open yet. |
+| `QuestMap.MovingTargetMaxPlaces` | 3 | `O` covers creatures in at most this many places at once (a spawn pool counts once). Read at startup. |
 
 ## Protocol
 
@@ -175,15 +192,33 @@ TG:0                                        unasked: a treasure chest near you i
                                             players who have sent a T request)
 R:<req>:<map area>       -> RR:<req>:<map area>:<count>, RD:<req>:<rows>..., RE:<req>
     <entry>,<x>,<y>                         a rare that is alive now, at the spawn point it is up at
+O:<req>:<quest>,<quest>,...
+                         -> OR:<req>:<count>, OD:<req>:<rows>..., OE:<req>
+    <quest>,<objective>,<entry>,<map area>,<x>,<y>,<state>,<name>
+                                            for each open objective of the asked quests (in your
+                                            log, up to 25) whose creature moves about, the nearest
+                                            one on your map. <objective> 0-3 a creature objective,
+                                            4-9 an item one (dropped by it). <state> 0 alive where
+                                            it stands now, 1 alive at its spawn point (no player
+                                            near), 2 dead, respawning at its spawn point
 ```
 
-The protocol version is 2: `I` carries the quests asked about, and `R` rows the place.
+The protocol version is 2: `I` carries the quests asked about, and `R` rows the place. `O` is an
+addition (HI flag 16); a module without it answers `ERR:<req>:unknown`.
+
+A creature moves about when one of its spawns walks a waypoint path (`creature.MovementType` 2, a
+`creature_addon` or `creature_template_addon` path, or a SmartAI waypoint action), follows a
+formation leader that does, wanders 15 yards or more, or is picked by a spawn pool; and it is in
+no more than `QuestMap.MovingTargetMaxPlaces` places at once (spawns, with a pool counted once). An
+objective is covered only when every creature that counts for it is. Credit from
+another creature (`KillCredit1/2`) and items in `creature_loot_template` (not from references)
+count. A spawn's zone that isn't saved is worked out the first time it is asked for.
 
 Dalaran has a map for each floor: ask for `504001` (the city) or `504002` (the Underbelly), the
 area id * 1000 + `GetCurrentMapDungeonLevel()`. DragonUI doesn't ask for these.
 
 `<map area>` is the WorldMapArea.dbc id, `GetCurrentMapAreaID() - 1` on the client. Continent
-and world maps answer with no givers. Each character may ask about 1 map a second (bursts of 8);
+and world maps answer with no givers. Each character may ask about 1 map a second (bursts of 8, for each kind of request);
 past that the answer is `ERR:<req>:busy`.
 
 ## License
