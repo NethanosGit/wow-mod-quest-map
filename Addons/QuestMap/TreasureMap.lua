@@ -204,6 +204,14 @@ local function accept(answer)
     dirty = true
 end
 
+-- Only rogues have Lockpicking: for the rest, a chest it alone opens is left out. One that a key
+-- opens too stays.
+local function openable(kind)
+    if kind.skill == 0 or kind.key then return true end
+    local _, class = UnitClass("player")
+    return class == "ROGUE"
+end
+
 local function receive(message)
     local command, id, rest = message:match("^(%u+):([^:]*):?(.*)$")
     if command == "TR" then
@@ -216,7 +224,7 @@ local function receive(message)
             local entry, x, y = row:match("^C,(%d+),(%d+),(%d+)$")
             if entry then
                 local kind = answer.kinds[entry]
-                if kind then
+                if kind and openable(kind) then
                     answer.rows[#answer.rows + 1] = row
                     answer.chests[#answer.chests + 1] =
                         { kind = kind, mx = x / 10000 * MAP_W, my = y / 10000 * MAP_H }

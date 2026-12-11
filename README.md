@@ -79,7 +79,8 @@ What it does:
   creature type. The skulls are on the minimap too (a setting of its own). Needs the module's `R` request.
 - Treasure chests that are up now on the world map. Chests close together share one icon in the
   middle of them, with a gold outline around them while it is hovered (or always, in the settings).
-  The tooltip names them and what opens the locked ones. The list is asked for again every 30
+  The tooltip names them and what opens the locked ones. Characters other than rogues aren't shown
+  the chests only Lockpicking opens (ones a key opens too are shown). The list is asked for again every 30
   seconds while the map is open, and after a chest near you is looted away. Toggle: **Show Treasure Chests** in DragonUI's map filter menu, or
   in the QuestMap > Treasures settings (each character has its own setting, off until ticked). Each
   chest is on the minimap too (a setting of its own), asked for again every 60 seconds. Counted
