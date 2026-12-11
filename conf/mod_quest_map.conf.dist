@@ -36,6 +36,17 @@ QuestMap.SaveZoneData = 1
 QuestMap.MaxPinsPerGiver = 3
 
 #
+#    QuestMap.MovingTargetMaxPlaces
+#        Description: The O request (quest targets that move) covers a creature only when it is in
+#                     no more than this many places at once: its spawns, with a spawn pool counted
+#                     as one. Named patrollers and rares are in one or a few; a group of mobs along
+#                     a road is in many and keeps the quest's own area on the map. Read at startup.
+#        Default:     3
+#
+
+QuestMap.MovingTargetMaxPlaces = 3
+
+#
 #    QuestMap.HideLockedContinents
 #        Description: With mod-individual-progression (IndividualProgression.Enable = 1), leave
 #                     out quest givers on a continent the player's progression hasn't opened yet

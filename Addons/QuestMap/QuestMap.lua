@@ -262,6 +262,7 @@ local function playerPosition()
     if not map then return end
     return -(map[2] + x * (map[3] - map[2])), -(map[4] + y * (map[5] - map[4])), map[1]
 end
+ns.PlayerPosition = playerPosition
 
 -- Which of the two zoom tables applies: the client doesn't say whether the minimap is indoors.
 local function updateIndoors()
@@ -572,13 +573,13 @@ local function spotPin(index)
     return pin
 end
 
--- Their places come from RareMap.lua and TreasureMap.lua. The pins are moved only when
--- something has changed by a visible amount.
+-- Their places come from RareMap.lua, TreasureMap.lua and Objectives.lua. The pins are moved
+-- only when something has changed by a visible amount.
 local function drawSpots()
     local map = MAPS[homeArea]
     if not map then return hideSpots() end
-    local rares, chests = ns.RareSpots(homeArea), ns.TreasureSpots(homeArea)
-    if not (rares or chests) then return hideSpots() end
+    local rares, chests, targets = ns.RareSpots(homeArea), ns.TreasureSpots(homeArea), ns.ObjectiveSpots(homeArea)
+    if not (rares or chests or targets) then return hideSpots() end
     local px, py, mapId = playerPosition()
     if not px or mapId ~= map[1] then return hideSpots() end
 
@@ -594,19 +595,19 @@ local function drawSpots()
     local d = spotsDrawn
     if d.x and abs(px - d.x) * k < 0.3 and abs(py - d.y) * k < 0.3 and abs(facing - d.facing) < 0.01
         and k == d.k and size == d.size and square == d.square and round == d.round
-        and rares == d.rares and chests == d.chests then
+        and rares == d.rares and chests == d.chests and targets == d.targets then
         return
     end
-    d.x, d.y, d.facing, d.k, d.size, d.square, d.round, d.rares, d.chests =
-        px, py, facing, k, size, square, round, rares, chests
+    d.x, d.y, d.facing, d.k, d.size, d.square, d.round, d.rares, d.chests, d.targets =
+        px, py, facing, k, size, square, round, rares, chests, targets
 
     local c, s = cos(facing), sin(facing)
     local left, spanX, top, spanY = map[2], map[3] - map[2], map[4], map[5] - map[4]
     local level = Minimap:GetFrameLevel()
     local count = 0
-    for index = 1, 2 do
+    for index = 1, 3 do
         local list
-        if index == 1 then list = rares else list = chests end
+        if index == 1 then list = rares elseif index == 2 then list = chests else list = targets end
         for _, spot in ipairs(list or {}) do
             local dx = (-(left + spot.x * spanX) - px) * k
             local dy = (-(top + spot.y * spanY) - py) * k
@@ -628,6 +629,7 @@ local function drawSpots()
                     pin.texture:SetTexCoord(spot.crop, 1 - spot.crop, spot.crop, 1 - spot.crop)
                     if GameTooltip:GetOwner() == pin then GameTooltip:Hide() end
                 end
+                pin:SetAlpha(spot.alpha or 1)
                 pin:SetWidth(iconSize)
                 pin:SetHeight(iconSize)
                 pin:SetFrameLevel(level + 4) -- above the service icons, below the quest givers
@@ -887,6 +889,7 @@ local function updateMini(_, delta)
     miniElapsed = 0
     local paths = db.enabled and db.minimap
     local spots = (ns.char.rares and ns.char.rareMinimap) or (ns.char.treasures and ns.char.treasureMinimap)
+        or db.objectiveMarkers
     if IsInInstance() or not (paths or db.pins or ns.char.serviceMinimap or spots) then
         clearMini()
         hidePins(1)
@@ -941,6 +944,7 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, _, sender)
         ns.HookRares()
         ns.HookDrops()
         ns.HookTreasures()
+        ns.HookObjectives()
         ns.BuildOptions()
     elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
         rehome = true
@@ -968,6 +972,8 @@ SlashCmdList.QUESTMAP = function(input)
         for _ in pairs(answers) do count = count + 1 end
         say(("%d requests sent, %d maps answered. Paths drawn: world map %d, minimap %d. Minimap icons: %d. Your map: %s.")
             :format(requests, count, world.itemCount, mini.itemCount, pinsUsed, tostring(homeArea)))
+    elseif input:lower():match("^%s*targets") then
+        ns.PrintTargets(say)
     else
         ns.OpenOptions()
     end

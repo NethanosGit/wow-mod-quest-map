@@ -28,6 +28,17 @@
  *                                              not been killed and waits for its grid to load), at
  *                                              the spawn point it is up at. The addon knows the
  *                                              paths from each spawn point
+ *   O:<req>:<quest>,<quest>,...
+ *                            -> OR:<req>:<count>, any number of OD rows, OE:<req>
+ *       <quest>,<objective>,<entry>,<map area>,<x>,<y>,<state>,<name>
+ *                                              for each open objective of the asked quests whose
+ *                                              creature moves about (patrols, wanders far or has
+ *                                              several spawn points), the nearest one on the
+ *                                              player's map. <objective> 0-3 a creature objective,
+ *                                              4-9 an item one (dropped by the creature). <state>
+ *                                              0 alive where it stands now, 1 alive at its spawn
+ *                                              point (no player near, so not loaded), 2 dead and
+ *                                              waiting to respawn at its spawn point
  *
  * <map area> is a WorldMapArea.dbc id: GetCurrentMapAreaID() - 1 on the client. Dalaran has a
  * map for each floor, asked for as id * 1000 + GetCurrentMapDungeonLevel(). The answers use
@@ -43,6 +54,7 @@
 #include "Chat.h"
 #include "ConditionMgr.h"
 #include "Config.h"
+#include "CreatureGroups.h"
 #include "DBCFileLoader.h"
 #include "DBCStores.h"
 #include "DatabaseEnv.h"
@@ -52,6 +64,7 @@
 #include "Log.h"
 #include "Map.h"
 #include "MapMgr.h"
+#include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -95,7 +108,22 @@ namespace QuestMap
             HELLO_ITEMS  = 0x2, // I lists the quests started by items
             HELLO_TREASURES = 0x4, // T lists the treasure chests that are up on a map
             HELLO_RARES = 0x8, // R lists the rare creatures that are alive on a map
+            HELLO_OBJECTIVES = 0x10, // O tells where the moving targets of quests are now
         };
+
+        // The state field of an O row.
+        enum TargetState : uint32
+        {
+            TARGET_LIVE = 0,    // alive, where it stands now
+            TARGET_SPAWN = 1,   // alive at its spawn point: no player is near, so it isn't loaded
+            TARGET_RESPAWN = 2, // dead, waiting to respawn at its spawn point
+        };
+
+        // More quests than this in one O request are left out (the quest log holds 25).
+        constexpr std::size_t MAX_OBJECTIVE_QUESTS = 25;
+
+        // A creature that wanders further than this from its spawn point, in yards, moves about.
+        constexpr float MOVING_WANDER = 15.0f;
 
         // The flags field of a Q row.
         enum QuestFlags : uint32
@@ -213,6 +241,7 @@ namespace QuestMap
             bool enabled = true;
             bool saveZoneData = true;
             uint32 maxPinsPerGiver = 3;
+            uint32 movingTargetMaxPlaces = 3;
             bool hideLockedContinents = true;
             bool progressionEnabled = false; // IndividualProgression.Enable
             uint8 progressionLimit = 0;      // IndividualProgression.ProgressionLimit
@@ -252,6 +281,18 @@ namespace QuestMap
             Giver place; // where it is and who can see it
             ObjectGuid::LowType spawn = 0;
             bool pooled = false; // picked by a spawn pool
+        };
+
+        // One spawn of a creature a quest objective asks for, or of one that drops an objective's item.
+        struct Target
+        {
+            Giver place; // who can see it; its x and y on a map are not used
+            ObjectGuid::LowType spawn = 0;
+            float x = 0.0f; // the spawn point, in world coordinates
+            float y = 0.0f;
+            float z = 0.0f;
+            bool pooled = false;  // picked by a spawn pool
+            bool located = false; // place.zone is known, saved or worked out
         };
 
         // What it takes to open a kind of treasure chest.
@@ -294,6 +335,16 @@ namespace QuestMap
         std::unordered_map<ObjectGuid::LowType, SessionState> sItemSessions;
         std::unordered_map<ObjectGuid::LowType, SessionState> sChestSessions;
         std::unordered_map<ObjectGuid::LowType, SessionState> sRareSessions;
+        std::unordered_map<ObjectGuid::LowType, SessionState> sObjectiveSessions;
+
+        // Quest targets: the zone maps of each zone (no floors), the spawns of each creature an
+        // objective counts, which of those creatures move about, and for each objective creature
+        // and item the creatures that give credit for it or drop it.
+        std::unordered_map<uint32, std::vector<uint32>> sZoneAreas;
+        std::unordered_map<uint32, std::vector<Target>> sTargets;
+        std::unordered_set<uint32> sMovingEntries;
+        std::unordered_map<uint32, std::vector<uint32>> sCreditSources;
+        std::unordered_map<uint32, std::vector<uint32>> sItemDroppers;
 
         // ---- transport -------------------------------------------------------------------------
 
@@ -597,12 +648,176 @@ namespace QuestMap
             }
         }
 
+        // The creatures quest objectives count, where they spawn, and which of them move about:
+        // walk a path (their own, a SmartAI one or their formation leader's), wander far, or are
+        // picked from several spawn points by a pool; and that are in no more than
+        // QuestMap.MovingTargetMaxPlaces places at once. Zones not saved yet are worked out when
+        // first asked for, so this adds nothing to a first start.
+        void BuildTargets(std::unordered_map<uint32, uint32> const& savedZones,
+            std::unordered_map<uint32, std::vector<int16>> const& events)
+        {
+            sTargets.clear();
+            sMovingEntries.clear();
+            sCreditSources.clear();
+            sItemDroppers.clear();
+
+            std::unordered_set<uint32> wanted;      // creatures objectives ask for
+            std::unordered_set<uint32> wantedItems; // items objectives ask for
+            for (auto const& [questId, quest] : sObjectMgr->GetQuestTemplates())
+            {
+                for (int32 npc : quest->RequiredNpcOrGo)
+                    if (npc > 0)
+                        wanted.insert(uint32(npc));
+                for (uint32 item : quest->RequiredItemId)
+                    if (item)
+                        wantedItems.insert(item);
+            }
+
+            std::unordered_set<uint32> targets; // every creature that counts for or drops something
+            std::unordered_map<uint32, std::vector<uint32>> byLoot; // creature_template.lootid -> creatures
+            for (auto const& [entry, creature] : *sObjectMgr->GetCreatureTemplates())
+            {
+                if (wanted.count(entry))
+                {
+                    sCreditSources[entry].push_back(entry);
+                    targets.insert(entry);
+                }
+                for (uint32 credit : creature.KillCredit)
+                    if (credit && credit != entry && wanted.count(credit))
+                    {
+                        sCreditSources[credit].push_back(entry);
+                        targets.insert(entry);
+                    }
+                if (creature.lootid)
+                    byLoot[creature.lootid].push_back(entry);
+            }
+
+            // Asked in parts: there are a few thousand objective items.
+            std::vector<uint32> items(wantedItems.begin(), wantedItems.end());
+            for (std::size_t from = 0; from < items.size(); from += 500)
+            {
+                std::string list;
+                for (std::size_t i = from; i < std::min(items.size(), from + 500); ++i)
+                    list += (list.empty() ? "" : ",") + std::to_string(items[i]);
+                if (QueryResult result = WorldDatabase.Query("SELECT DISTINCT CAST(Entry AS UNSIGNED), CAST(Item AS UNSIGNED) "
+                    "FROM creature_loot_template WHERE Reference = 0 AND Item IN ({})", list))
+                    do
+                    {
+                        Field* fields = result->Fetch();
+                        auto creatures = byLoot.find(uint32(fields[0].Get<uint64>()));
+                        if (creatures == byLoot.end())
+                            continue;
+                        std::vector<uint32>& droppers = sItemDroppers[uint32(fields[1].Get<uint64>())];
+                        for (uint32 entry : creatures->second)
+                        {
+                            droppers.push_back(entry);
+                            targets.insert(entry);
+                        }
+                    } while (result->NextRow());
+            }
+
+            // SmartAI that sets a creature walking a path: SMART_ACTION_START_CLOSEST_WAYPOINT (113),
+            // SMART_ACTION_WAYPOINT_START (232) and SMART_ACTION_WAYPOINT_DATA_RANDOM (233).
+            // entryorguid is the creature's entry, or minus its spawn id.
+            std::unordered_set<int64> smartPaths;
+            if (QueryResult result = WorldDatabase.Query("SELECT DISTINCT CAST(entryorguid AS SIGNED) FROM smart_scripts "
+                "WHERE source_type = 0 AND action_type IN (113, 232, 233)"))
+                do
+                {
+                    smartPaths.insert(result->Fetch()[0].Get<int64>());
+                } while (result->NextRow());
+
+            std::unordered_set<ObjectGuid::LowType> movingSpawns;
+            std::size_t spawns = 0;
+            // The places each creature can be at once: its spawns, a spawn pool counted once.
+            std::unordered_map<uint32, uint32> places;
+            std::unordered_map<uint32, std::unordered_set<uint32>> pools;
+            for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
+            {
+                MapEntry const* map = sMapStore.LookupEntry(data.mapid);
+                if (!map || map->Instanceable())
+                    continue;
+
+                CreatureAddon const* addon = sObjectMgr->GetCreatureAddon(spawnId);
+                uint32 pool = sPoolMgr->IsPartOfAPool<Creature>(spawnId);
+                bool pooled = pool != 0;
+                bool moving = data.movementType == WAYPOINT_MOTION_TYPE || (addon && addon->path_id)
+                    || (data.movementType == RANDOM_MOTION_TYPE && data.wander_distance >= MOVING_WANDER)
+                    || pooled || smartPaths.count(-int64(spawnId));
+
+                auto saved = savedZones.find(spawnId);
+                auto event = events.find(spawnId);
+                for (uint32 entry : { data.id, data.id2, data.id3 })
+                {
+                    CreatureTemplate const* creature = entry && targets.count(entry) ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
+                    if (!creature)
+                        continue;
+
+                    Target target;
+                    target.place.entry = entry;
+                    target.place.map = data.mapid;
+                    target.place.phaseMask = data.phaseMask;
+                    if (event != events.end())
+                        target.place.events = event->second;
+                    SetProgressionGate(target.place, data.ScriptId ? data.ScriptId : creature->ScriptID);
+                    if (saved != savedZones.end())
+                    {
+                        target.place.zone = saved->second;
+                        target.located = true;
+                    }
+                    target.spawn = spawnId;
+                    target.x = data.posX;
+                    target.y = data.posY;
+                    target.z = data.posZ;
+                    target.pooled = pooled;
+                    sTargets[entry].push_back(std::move(target));
+                    ++spawns;
+                    if (!pooled || pools[entry].insert(pool).second)
+                        ++places[entry];
+
+                    CreatureAddon const* templateAddon = sObjectMgr->GetCreatureTemplateAddon(entry);
+                    if (moving || (templateAddon && templateAddon->path_id) || smartPaths.count(int64(entry)))
+                    {
+                        sMovingEntries.insert(entry);
+                        movingSpawns.insert(spawnId);
+                    }
+                }
+            }
+
+            // A formation's members walk their leader's path.
+            for (auto const& [member, info] : sFormationMgr->CreatureGroupMap)
+            {
+                if (member == info.leaderGUID || !movingSpawns.count(info.leaderGUID))
+                    continue;
+                if (CreatureData const* data = sObjectMgr->GetCreatureData(member))
+                    for (uint32 entry : { data->id, data->id2, data->id3 })
+                        if (entry && sTargets.count(entry))
+                            sMovingEntries.insert(entry);
+            }
+
+            // Only creatures that are in a few places: one of many in a camp or along a road is
+            // covered by the quest's own area on the map.
+            for (auto itr = sMovingEntries.begin(); itr != sMovingEntries.end();)
+            {
+                if (places[*itr] > sConfig.movingTargetMaxPlaces)
+                    itr = sMovingEntries.erase(itr);
+                else
+                    ++itr;
+            }
+
+            LOG_INFO("server.loading", ">> mod-quest-map: {} quest target creatures with {} spawns; {} of them move about "
+                "in up to {} places", sTargets.size(), spawns, sMovingEntries.size(), sConfig.movingTargetMaxPlaces);
+        }
+
         void Build()
         {
             sAreas.clear();
+            sZoneAreas.clear();
             std::unordered_map<uint32, std::vector<uint32>> byZone;
             if (!LoadMapAreas(byZone))
                 return;
+            // Quest targets are placed on zone maps only: TomTom has no floors.
+            sZoneAreas = byZone;
             LoadDalaranFloors(byZone);
 
             std::unordered_set<uint32> creatures;
@@ -784,6 +999,8 @@ namespace QuestMap
             if (trans->GetSize())
                 WorldDatabase.CommitTransaction(trans);
 
+            BuildTargets(savedCreatures, creatureEvents);
+
             LOG_INFO("server.loading", ">> mod-quest-map: {} quest giver pins, {} treasure chest places and {} rare places on {} zone maps; "
                 "worked out {} zones", pins, chests, rares, sAreas.size(), computed);
         }
@@ -929,7 +1146,7 @@ namespace QuestMap
 
         void HandleHello(Player* player, std::string const& req)
         {
-            Send(player, Acore::StringFormat("HI:{}:{}:{}", req, PROTOCOL_VERSION, uint32(HELLO_GIVERS | HELLO_ITEMS | HELLO_TREASURES | HELLO_RARES)));
+            Send(player, Acore::StringFormat("HI:{}:{}:{}", req, PROTOCOL_VERSION, uint32(HELLO_GIVERS | HELLO_ITEMS | HELLO_TREASURES | HELLO_RARES | HELLO_OBJECTIVES)));
         }
 
         void HandleArea(Player* player, std::string const& req, std::vector<std::string_view> const& args)
@@ -1219,6 +1436,199 @@ namespace QuestMap
             Send(player, "RE:" + req);
         }
 
+        // A world position as a zone map of its zone and a place on it, in 1/10000 of the map.
+        bool Locate(uint32 mapId, uint32 zone, float worldX, float worldY, float worldZ, uint32& id, uint16& x, uint16& y)
+        {
+            auto areas = sZoneAreas.find(zone);
+            if (areas == sZoneAreas.end())
+                return false;
+            for (uint32 candidate : areas->second)
+            {
+                MapArea const& area = sAreas[candidate];
+                if (area.map != mapId || worldZ < area.minHeight || worldZ >= area.maxHeight)
+                    continue;
+                // World y runs right to left across a map, world x top to bottom.
+                float fx = (worldY - area.left) / (area.right - area.left);
+                float fy = (worldX - area.top) / (area.bottom - area.top);
+                if (!(fx >= 0.0f && fx <= 1.0f && fy >= 0.0f && fy <= 1.0f))
+                    continue;
+                id = candidate;
+                x = uint16(std::lround(fx * 10000.0f));
+                y = uint16(std::lround(fy * 10000.0f));
+                return true;
+            }
+            return false;
+        }
+
+        // The best of an objective's targets so far: one that is alive beats one waiting to
+        // respawn, then the nearest to the player.
+        struct Found
+        {
+            Target const* target = nullptr;
+            Creature const* creature = nullptr; // when it is loaded and alive
+            uint32 state = TARGET_RESPAWN;
+            float x = 0.0f;
+            float y = 0.0f;
+            float z = 0.0f;
+            float distance = 0.0f; // squared
+        };
+
+        void Consider(Player* player, Map* map, Viewer const& viewer, uint32 entry, time_t now, Found& best)
+        {
+            auto spawns = sTargets.find(entry);
+            if (spawns == sTargets.end())
+                return;
+
+            auto& loaded = map->GetCreatureBySpawnIdStore();
+            for (Target& target : spawns->second)
+            {
+                if (target.place.map != map->GetId())
+                    continue;
+                // Worked out once, the first time it is asked for: a spawn whose zone isn't saved.
+                if (!target.located)
+                {
+                    uint32 area = 0;
+                    sMapMgr->GetZoneAndAreaId(target.place.phaseMask, target.place.zone, area, target.place.map,
+                        target.x, target.y, target.z);
+                    target.located = true;
+                }
+                if (!Shows(viewer, target.place))
+                    continue;
+
+                Found found;
+                found.target = &target;
+                found.x = target.x;
+                found.y = target.y;
+                found.z = target.z;
+                auto range = loaded.equal_range(target.spawn);
+                if (range.first != range.second)
+                {
+                    // A creature_multispawn spawn may have come out as another creature.
+                    bool here = false;
+                    for (auto itr = range.first; itr != range.second; ++itr)
+                    {
+                        if (itr->second->GetEntry() != entry)
+                            continue;
+                        here = true;
+                        if (itr->second->IsAlive())
+                        {
+                            found.creature = itr->second;
+                            break;
+                        }
+                    }
+                    if (!here)
+                        continue;
+                    if (found.creature)
+                    {
+                        found.state = TARGET_LIVE;
+                        found.x = found.creature->GetPositionX();
+                        found.y = found.creature->GetPositionY();
+                        found.z = found.creature->GetPositionZ();
+                    }
+                }
+                else
+                {
+                    if (target.pooled && !map->GetPoolData().IsSpawnedObject<Creature>(target.spawn))
+                        continue;
+                    found.state = map->GetCreatureRespawnTime(target.spawn) <= now ? TARGET_SPAWN : TARGET_RESPAWN;
+                }
+
+                float dx = found.x - player->GetPositionX();
+                float dy = found.y - player->GetPositionY();
+                found.distance = dx * dx + dy * dy;
+                bool alive = found.state != TARGET_RESPAWN;
+                bool bestAlive = best.target && best.state != TARGET_RESPAWN;
+                if (!best.target || (alive && !bestAlive) || (alive == bestAlive && found.distance < best.distance))
+                    best = found;
+            }
+        }
+
+        // Where the targets of the asked quests' open objectives are now, for those that move about.
+        void HandleObjectives(Player* player, std::string const& req, std::vector<std::string_view> const& args)
+        {
+            std::vector<std::string> rows;
+            Map* map = player->GetMap();
+            if (args.size() >= 3 && map && !map->Instanceable())
+            {
+                Viewer viewer;
+                viewer.player = player;
+                viewer.everything = player->IsGameMaster();
+                viewer.progression = ProgressionState(player);
+                viewer.phaseMask = player->GetPhaseMask();
+
+                int locale = player->GetSession()->GetSessionDbLocaleIndex();
+                std::size_t const budget = MAX_PAYLOAD - std::string("OD:" + req).size() - 1;
+                time_t const now = GameTime::GetGameTime().count();
+                QuestStatusMap& statuses = player->getQuestStatusMap();
+
+                auto add = [&](uint32 questId, uint32 objective, std::vector<uint32> const& sources)
+                {
+                    // Every creature that counts for it must move about in a few places: an item a
+                    // rare drops that a common mob all over the zone drops too is the quest area's.
+                    if (!std::all_of(sources.begin(), sources.end(), [](uint32 entry) { return sMovingEntries.count(entry) != 0; }))
+                        return;
+                    Found best;
+                    for (uint32 entry : sources)
+                        Consider(player, map, viewer, entry, now, best);
+                    if (!best.target)
+                        return;
+
+                    uint32 zone = best.creature ? best.creature->GetZoneId() : best.target->place.zone;
+                    uint32 area = 0;
+                    uint16 x = 0, y = 0;
+                    if (!Locate(map->GetId(), zone, best.x, best.y, best.z, area, x, y))
+                        return;
+
+                    uint32 entry = best.target->place.entry;
+                    CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(entry);
+                    if (!creature)
+                        return;
+                    std::string name = creature->Name;
+                    if (CreatureLocale const* names = sObjectMgr->GetCreatureLocale(entry))
+                        ObjectMgr::GetLocaleString(names->Name, locale, name);
+                    rows.push_back(Fit(Acore::StringFormat("{},{},{},{},{},{},{},", questId, objective, entry, area, x, y,
+                        best.state), name, budget));
+                };
+
+                std::unordered_set<uint32> asked;
+                for (std::string_view text : Split(args[2], ','))
+                {
+                    uint32 questId = 0;
+                    if (asked.size() >= MAX_OBJECTIVE_QUESTS)
+                        break;
+                    if (!ParseUInt(text, questId) || !asked.insert(questId).second)
+                        continue;
+                    Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+                    auto status = statuses.find(questId);
+                    if (!quest || status == statuses.end() || status->second.Status != QUEST_STATUS_INCOMPLETE)
+                        continue;
+
+                    for (uint8 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+                    {
+                        int32 npc = quest->RequiredNpcOrGo[i];
+                        if (npc <= 0 || status->second.CreatureOrGOCount[i] >= quest->RequiredNpcOrGoCount[i])
+                            continue;
+                        auto sources = sCreditSources.find(uint32(npc));
+                        if (sources != sCreditSources.end())
+                            add(questId, i, sources->second);
+                    }
+                    for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+                    {
+                        uint32 item = quest->RequiredItemId[i];
+                        if (!item || status->second.ItemCount[i] >= quest->RequiredItemCount[i])
+                            continue;
+                        auto droppers = sItemDroppers.find(item);
+                        if (droppers != sItemDroppers.end())
+                            add(questId, QUEST_OBJECTIVES_COUNT + i, droppers->second);
+                    }
+                }
+            }
+
+            Send(player, Acore::StringFormat("OR:{}:{}", req, rows.size()));
+            SendRows(player, "OD:" + req, rows);
+            Send(player, "OE:" + req);
+        }
+
         // Tells those near a treasure chest that just went, looted or otherwise, so that their
         // addon asks again. Only players who have asked for chests, which leaves out bots. Called
         // for every object's change of loot state, from the maps' own threads: sChestSessions is
@@ -1243,6 +1653,7 @@ namespace QuestMap
             sConfig.enabled = sConfigMgr->GetOption<bool>("QuestMap.Enable", true);
             sConfig.saveZoneData = sConfigMgr->GetOption<bool>("QuestMap.SaveZoneData", true);
             sConfig.maxPinsPerGiver = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("QuestMap.MaxPinsPerGiver", 3), 1, 20);
+            sConfig.movingTargetMaxPlaces = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("QuestMap.MovingTargetMaxPlaces", 3), 1, 100);
             sConfig.hideLockedContinents = sConfigMgr->GetOption<bool>("QuestMap.HideLockedContinents", true);
             sConfig.progressionEnabled = sConfigMgr->GetOption<bool>("IndividualProgression.Enable", false, false);
             sConfig.progressionLimit = sConfigMgr->GetOption<uint8>("IndividualProgression.ProgressionLimit", 0, false);
@@ -1301,6 +1712,13 @@ namespace QuestMap
                 else
                     SendError(player, req, "busy");
             }
+            else if (command == "O")
+            {
+                if (TakeToken(sObjectiveSessions[player->GetGUID().GetCounter()]))
+                    HandleObjectives(player, req, args);
+                else
+                    SendError(player, req, "busy");
+            }
             else
                 SendError(player, req, "unknown");
         }
@@ -1341,6 +1759,7 @@ public:
         sItemSessions.erase(player->GetGUID().GetCounter());
         sChestSessions.erase(player->GetGUID().GetCounter());
         sRareSessions.erase(player->GetGUID().GetCounter());
+        sObjectiveSessions.erase(player->GetGUID().GetCounter());
     }
 };
 
