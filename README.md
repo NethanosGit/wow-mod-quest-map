@@ -91,8 +91,8 @@ What it does:
   Inside the dungeon a dead boss has no skull; from outside all are shown. **Show Dungeon Bosses** in
   DragonUI's map filter menu, listed while a dungeon's map is open, or a setting under QuestMap > Rares
   turns them off. A boss only a script brings out (Ragnaros, Attumen, Grubbis) has its skull where it
-  appears, until its encounter is done. Without one place of their own, the Black Morass's three
-  bosses, the Icecrown Gunship Battle and the Halls of Reflection's escape aren't shown. A boss
+  appears, until its encounter is done; the Icecrown Gunship Battle's is where your side boards. The
+  Black Morass's three come out of portals here and there and aren't shown. A boss
   that is a rare as well has the gold skull alone, and its rare's skull with this off. Needs the module's `B` request.
 - Treasure chests that are up now on the world map. Chests close together share one icon in the
   middle of them, with a gold outline around them while it is hovered (or always, in the settings).

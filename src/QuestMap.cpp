@@ -1773,9 +1773,30 @@ namespace QuestMap
         {
             if (!boss.script)
                 return IsAlive(map, boss, now) && !IsDefeated(map, boss.place.entry);
+            if (boss.script->state >= 0)
+            {
+                InstanceMap* instance = map->ToInstanceMap();
+                InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
+                if (script && script->GetBossState(uint32(boss.script->state)) == DONE)
+                    return false;
+            }
             // Some are only fought in heroic.
             DungeonEncounterList const* encounters = EncountersOf(map);
             return (!encounters || FindEncounter(encounters, boss.script->credit)) && !IsDefeated(map, boss.script->credit);
+        }
+
+        // Whether a boss a script brings out is for the player's side, and its game event runs. map: the
+        // instance the player is in, if it is the boss's; its side counts there.
+        bool IsDue(Player* player, Map* map, Maps::ScriptBoss const& boss)
+        {
+            if (boss.event && !sGameEventMgr->IsActiveEvent(boss.event))
+                return false;
+            if (boss.team >= TEAM_NEUTRAL)
+                return true;
+            InstanceMap* instance = map ? map->ToInstanceMap() : nullptr;
+            InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
+            TeamId team = script ? script->GetTeamIdInInstance() : TEAM_NEUTRAL;
+            return boss.team == (team == TEAM_NEUTRAL ? player->GetTeamId() : team);
         }
 
         // The name of a boss's encounter in the player's language, or nothing.
@@ -1892,7 +1913,7 @@ namespace QuestMap
                     {
                         uint32 entry = boss.place.entry;
                         CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(entry);
-                        if (!creature || !Shows(viewer, boss.place) || (map && (!InDifficulty(player, boss.place)
+                        if (!creature || !Shows(viewer, boss.place) || (boss.script && !IsDue(player, map, *boss.script)) || (map && (!InDifficulty(player, boss.place)
                             || !IsAhead(map, boss, now))))
                             continue;
                         // A spawn for each difficulty is one boss still.

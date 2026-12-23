@@ -23,8 +23,11 @@ namespace QuestMap
         struct FloorGroup { uint32 map; int32 group; uint32 dungeonMap; float minHeight; };
         struct FloorRegion { uint32 map; uint32 dungeonMap; float minX, minY, maxX, maxY; };
         struct BossPlace { uint32 entry; uint32 map; float x, y, z; };
-        // credit: the creature or spell of its encounter; named: goes by the encounter's name.
-        struct ScriptBoss { uint32 map; uint32 entry; uint32 credit; bool named; float x, y, z; };
+        // credit: the creature or spell of its encounter; named: goes by the encounter's name; team: the
+        // side it is for (2 = both); event: the game event it comes with; state: the boss state of the
+        // instance's script that tells it is over, where the credit doesn't.
+        struct ScriptBoss { uint32 map; uint32 entry; uint32 credit; bool named; float x, y, z;
+            uint8 team = 2; uint16 event = 0; int32 state = -1; };
 
         // Starting zones and hidden zones: map id, the zone they are in to the server
         constexpr Zone ZONES[] = {
@@ -2879,7 +2882,10 @@ namespace QuestMap
             { 230, 10096, 10096, true, 644.300f, -175.989f, -53.739f },
             { 289, 10506, 10506, false, 314.867f, 90.302f, 101.646f },
             { 309, 14515, 14515, false, -11561.900f, -1627.868f, 41.299f },
-            { 309, 15083, 15083, true, -11887.100f, -1889.800f, 63.504f },
+            { 309, 15082, 15083, false, -11901.229f, -1906.366f, 65.358f, 2, 27, 9 },
+            { 309, 15083, 15083, false, -11901.229f, -1906.366f, 65.358f, 2, 28, 9 },
+            { 309, 15084, 15083, false, -11901.229f, -1906.366f, 65.358f, 2, 29, 9 },
+            { 309, 15085, 15083, false, -11901.229f, -1906.366f, 65.358f, 2, 30, 9 },
             { 309, 15114, 15114, false, -11688.500f, -1723.740f, -5.780f },
             { 329, 10439, 10439, false, 4032.200f, -3378.060f, 119.750f },
             { 329, 10813, 10813, false, 3415.840f, -3044.540f, 136.814f },
@@ -2922,18 +2928,21 @@ namespace QuestMap
             { 604, 29307, 29573, false, 1672.960f, 743.488f, 143.338f },
             { 604, 29932, 29932, false, 1642.712f, 934.646f, 107.205f },
             { 608, 31134, 31134, false, 1930.281f, 804.408f, 52.411f },
+            { 631, 36948, 72959, true, -437.078f, 2390.100f, 191.233f, 0, 0, -1 },
+            { 631, 36939, 72959, true, -437.447f, 2032.510f, 191.234f, 1, 0, -1 },
             { 631, 36789, 72706, false, 4203.650f, 2483.890f, 364.961f },
             { 631, 36853, 36853, false, 4419.190f, 2484.570f, 203.385f },
             { 649, 34460, 68184, true, 526.500f, 125.000f, 394.550f },
             { 649, 34496, 34496, false, 545.500f, 170.000f, 395.140f },
             { 649, 34497, 34496, false, 585.500f, 170.000f, 395.140f },
             { 649, 34564, 34564, false, 785.900f, 133.420f, 142.612f },
-            { 649, 34780, 34780, false, 563.673f, 129.571f, 393.837f },
+            { 649, 34780, 34780, false, 563.673f, 129.571f, 395.140f },
             { 649, 34797, 34797, true, 563.930f, 178.370f, 394.490f },
             { 650, 34701, 68572, true, 748.309f, 619.488f, 411.172f },
             { 650, 34928, 68574, true, 746.670f, 684.080f, 412.500f },
             { 650, 35451, 68663, false, 751.003f, 638.146f, 411.570f },
             { 658, 36658, 36658, false, 1023.460f, 159.120f, 628.200f },
+            { 668, 36954, 72830, false, 5552.770f, 2262.570f, 733.012f },
         };
     }
 }

@@ -31,8 +31,9 @@ BOSS_PLACES = {17225: (532, -11142.712, -1891.193, 92.250)}
 # Bosses a script brings out, or whose encounter is credited by a spell: the world database has no
 # spawn the module can go by. Places from the core's scripts and tables, as map, creature shown, credit
 # of its encounter in instance_encounters (a creature or a spell), whether it goes by the encounter's
-# name, x, y, z. Left out, having no one place: the Black Morass's three (at any of four portals), the
-# Icecrown Gunship Battle and the escape from the Lich King in the Halls of Reflection.
+# name, x, y, z, and for a few: the side it is for (0 Alliance, 1 Horde, 2 both), the game event it comes
+# with and the boss state of the instance's script that tells it is over, where the credit does not (-1).
+# The Black Morass's three come out of any of four portals and are left out.
 SCRIPT_BOSSES = [
     (36, 643, 643, False, -289.453, -513.009, 49.679),  # Sneed, in his shredder
     (43, 3654, 3654, False, 151.27, 252.26, -102.82),  # Mutanus the Devourer
@@ -48,7 +49,11 @@ SCRIPT_BOSSES = [
     (230, 10096, 10096, True, 644.3, -175.989, -53.739),  # Ring of Law
     (289, 10506, 10506, False, 314.867, 90.302, 101.646),  # Kirtonos the Herald
     (309, 14515, 14515, False, -11561.9, -1627.868, 41.299),  # High Priestess Arlokk
-    (309, 15083, 15083, True, -11887.1, -1889.8, 63.504),  # Edge of Madness
+    # The Edge of Madness's four, two weeks each. Only one of them has the credit.
+    (309, 15082, 15083, False, -11901.229, -1906.366, 65.358, 2, 27, 9),  # Gri'lek
+    (309, 15083, 15083, False, -11901.229, -1906.366, 65.358, 2, 28, 9),  # Hazza'rah
+    (309, 15084, 15083, False, -11901.229, -1906.366, 65.358, 2, 29, 9),  # Renataki
+    (309, 15085, 15083, False, -11901.229, -1906.366, 65.358, 2, 30, 9),  # Wushoolay
     (309, 15114, 15114, False, -11688.5, -1723.74, -5.78),  # Gahz'ranka
     (329, 10439, 10439, False, 4032.2, -3378.06, 119.75),  # Ramstein the Gorger
     (329, 10813, 10813, False, 3415.84, -3044.54, 136.814),  # Balnazzar, as Dathrohan
@@ -91,18 +96,21 @@ SCRIPT_BOSSES = [
     (604, 29307, 29573, False, 1672.96, 743.488, 143.338),  # Drakkari Colossus
     (604, 29932, 29932, False, 1642.712, 934.646, 107.205),  # Eck the Ferocious
     (608, 31134, 31134, False, 1930.281, 804.408, 52.411),  # Cyanigosa
+    (631, 36948, 72959, True, -437.078, 2390.1, 191.233, 0, 0, -1),  # Icecrown Gunship Battle, where the Alliance boards
+    (631, 36939, 72959, True, -437.447, 2032.51, 191.234, 1, 0, -1),  # ... and the Horde
     (631, 36789, 72706, False, 4203.65, 2483.89, 364.961),  # Valithria Dreamwalker
     (631, 36853, 36853, False, 4419.19, 2484.57, 203.385),  # Sindragosa
     (649, 34460, 68184, True, 526.5, 125.0, 394.55),  # Faction Champions, the middle of where they land
     (649, 34496, 34496, False, 545.5, 170.0, 395.14),  # Eydis Darkbane
     (649, 34497, 34496, False, 585.5, 170.0, 395.14),  # Fjola Lightbane
     (649, 34564, 34564, False, 785.9, 133.42, 142.612),  # Anub'arak
-    (649, 34780, 34780, False, 563.673, 129.571, 393.837),  # Lord Jaraxxus
+    (649, 34780, 34780, False, 563.673, 129.571, 395.14),  # Lord Jaraxxus
     (649, 34797, 34797, True, 563.93, 178.37, 394.49),  # Northrend Beasts
     (650, 34701, 68572, True, 748.309, 619.488, 411.172),  # Grand Champions
     (650, 34928, 68574, True, 746.67, 684.08, 412.5),  # Argent Champion
     (650, 35451, 68663, False, 751.003, 638.146, 411.57),  # The Black Knight
     (658, 36658, 36658, False, 1023.46, 159.12, 628.2),  # Scourgelord Tyrannus
+    (668, 36954, 72830, False, 5552.77, 2262.57, 733.012),  # The Lich King, where the escape from him begins
 ]
 # Places in no building part, as map -> DungeonMap id, min x, min y, max x, max y: the arena of the Trial
 # of the Crusader, whose floor is an object that breaks.
@@ -288,8 +296,11 @@ def main():
         "        struct FloorGroup { uint32 map; int32 group; uint32 dungeonMap; float minHeight; };",
         "        struct FloorRegion { uint32 map; uint32 dungeonMap; float minX, minY, maxX, maxY; };",
         "        struct BossPlace { uint32 entry; uint32 map; float x, y, z; };",
-        "        // credit: the creature or spell of its encounter; named: goes by the encounter's name.",
-        "        struct ScriptBoss { uint32 map; uint32 entry; uint32 credit; bool named; float x, y, z; };",
+        "        // credit: the creature or spell of its encounter; named: goes by the encounter's name; team: the",
+        "        // side it is for (2 = both); event: the game event it comes with; state: the boss state of the",
+        "        // instance's script that tells it is over, where the credit doesn't.",
+        "        struct ScriptBoss { uint32 map; uint32 entry; uint32 credit; bool named; float x, y, z;",
+        "            uint8 team = 2; uint16 event = 0; int32 state = -1; };",
         "",
         *table("Starting zones and hidden zones: map id, the zone they are in to the server", "Zone", "ZONES", cpp_zones),
         *table("The areas a starting zone's map covers; a zone without any covers its whole zone", "ZoneArea",
@@ -306,8 +317,9 @@ def main():
         *table("Where bosses are met that spawn somewhere else", "BossPlace", "BOSS_PLACES",
                [f"{{ {entry}, {place[0]}, {place[1]}f, {place[2]}f, {place[3]}f }}," for entry, place in BOSS_PLACES.items()]),
         *table("Bosses a script brings out: where, and what their encounter is credited by", "ScriptBoss", "SCRIPT_BOSSES",
-               [f"{{ {map_id}, {entry}, {credit}, {str(named).lower()}, {x:.3f}f, {y:.3f}f, {z:.3f}f }},"
-                for map_id, entry, credit, named, x, y, z in SCRIPT_BOSSES])[:-1],
+               [f"{{ {map_id}, {entry}, {credit}, {str(named).lower()}, {x:.3f}f, {y:.3f}f, {z:.3f}f"
+                + "".join(f", {value}" for value in rest) + " },"
+                for map_id, entry, credit, named, x, y, z, *rest in SCRIPT_BOSSES])[:-1],
         "    }",
         "}",
         "",
