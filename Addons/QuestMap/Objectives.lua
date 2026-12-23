@@ -195,6 +195,10 @@ local function updateFollow()
         end
     end
     if not best then
+        -- The server only tells of the player's own continent: on another, the waypoint stays as
+        -- long as the quest does.
+        local map = follow.live and MAPS[follow.area]
+        if map and mapId ~= map[1] and questTitle(follow.quest) then return end
         -- No open objective of the quest has a target that moves (any more).
         stopFollowing()
         return
@@ -287,12 +291,19 @@ local function spotsFor(area, minimap)
     if list then return list end
     list = {}
     local byPlace = {}
+    local parent = ns.ParentOf(area)
     for _, target in ipairs(targets) do
-        if target.area == area and not rareShown(area, target.entry, minimap) then
+        local x, y = target.x, target.y
+        if parent and target.area == parent then
+            x, y = ns.FromParent(area, x, y, 1)
+        elseif target.area ~= area then
+            x = nil
+        end
+        if x and not rareShown(area, target.entry, minimap) then
             local place = target.entry .. ":" .. target.x .. ":" .. target.y
             local spot = byPlace[place]
             if not spot then
-                spot = { x = target.x, y = target.y, list = {}, texture = STAR, crop = 0, scale = SCALE,
+                spot = { x = x, y = y, list = {}, texture = STAR, crop = 0, scale = SCALE,
                     enter = spotEnter, alpha = target.state == RESPAWN and 0.5 or 1 }
                 byPlace[place] = spot
                 list[#list + 1] = spot
@@ -349,7 +360,7 @@ end
 
 local function draw(area, scale)
     local count = 0
-    if ns.db.objectiveMarkers and GetCurrentMapDungeonLevel() == 0 then
+    if ns.db.objectiveMarkers then
         local width, height = WorldMapButton:GetWidth() * scale, WorldMapButton:GetHeight() * scale
         local size = ns.db.mapSize * SCALE
         for _, spot in ipairs(spotsFor(area)) do
@@ -373,14 +384,14 @@ local function draw(area, scale)
 end
 
 local function updateWorld()
-    local area, level = (GetCurrentMapAreaID() or 0) - 1, GetCurrentMapDungeonLevel()
+    local area = ns.MapKey()
     local map = DragonUI and DragonUI.WorldMap
     local scale = map and map.canvasScale or 1
     local d = drawn
     local rares = ns.RareVersion() .. tostring(ns.char.rares)
-    if area ~= d.area or level ~= d.level or scale ~= d.scale or version ~= d.version or rares ~= d.rares
+    if area ~= d.area or scale ~= d.scale or version ~= d.version or rares ~= d.rares
         or ns.db.mapSize ~= d.size or ns.db.objectiveMarkers ~= d.shown or WorldMapButton:GetWidth() ~= d.width then
-        d.area, d.level, d.scale, d.version, d.rares = area, level, scale, version, rares
+        d.area, d.scale, d.version, d.rares = area, scale, version, rares
         d.size, d.shown, d.width = ns.db.mapSize, ns.db.objectiveMarkers, WorldMapButton:GetWidth()
         draw(area, scale)
     end
@@ -441,7 +452,7 @@ local function update(_, elapsed)
         return
     end
     -- Instances answer with nothing: wait outside, keeping what was followed.
-    if IsInInstance() then return end
+    if IsInInstance() or ns.ServerOff() then return end
     local now = GetTime()
     if waiting and now < waitUntil then return end
     waiting = nil

@@ -33,7 +33,7 @@ local asked = {}                   -- area -> when a request for it counts as lo
 local holdUntil, requests = 0, 0
 local pool, used = {}, 0
 local shown = {}                   -- the groups drawn on the map on screen
-local drawnArea, drawnLevel, drawnSize, drawnScale, drawnWidth
+local drawnArea, drawnSize, drawnScale, drawnWidth
 local dirty = true
 local shownArea, shownAt
 local hovered                      -- the group of the pin under the cursor
@@ -255,7 +255,7 @@ end
 
 local function ensure(area, maxAge)
     local now, answer = GetTime(), answers[area]
-    if now < holdUntil or (answer and now - answer.time < maxAge) or (asked[area] and now < asked[area]) then
+    if ns.ServerOff() or now < holdUntil or (answer and now - answer.time < maxAge) or (asked[area] and now < asked[area]) then
         return
     end
     -- An answer that never came in is given up.
@@ -378,10 +378,10 @@ local function acquire(index)
     return pin
 end
 
-local function draw(area, level, scale)
+local function draw(area, scale)
     local width, height = WorldMapButton:GetWidth() * scale, WorldMapButton:GetHeight() * scale
     local size = ns.db.mapSize
-    local answer = ns.char.treasures and level == 0 and answers[area]
+    local answer = ns.char.treasures and answers[area]
     shown, hovered = answer and answer.groups or {}, nil
     fading = true -- a redraw may have taken the hovered pin away
 
@@ -415,26 +415,26 @@ end
 local function update(_, elapsed)
     if fading and not ns.db.treasurePaths then fade(elapsed) end
     -- A new map is drawn at once; the rest is checked every STEP.
-    local area, level = (GetCurrentMapAreaID() or 0) - 1, GetCurrentMapDungeonLevel()
+    local area = ns.MapKey()
     elapsedSince = elapsedSince + elapsed
-    if elapsedSince < STEP and not dirty and area == drawnArea and level == drawnLevel then return end
+    if elapsedSince < STEP and not dirty and area == drawnArea then return end
     elapsedSince = 0
     local map = DragonUI and DragonUI.WorldMap
     local scale = map and map.canvasScale or 1
     local size, width = ns.db.mapSize, WorldMapButton:GetWidth()
 
-    if ns.char.treasures and level == 0 and QuestMapAreas[area] then
+    if ns.char.treasures and QuestMapAreas[area] then
         if area ~= shownArea then shownArea, shownAt = area, GetTime() end
         if GetTime() - shownAt >= DELAY then ensure(area, MAP_AGE) end
     else
         shownArea = nil
     end
 
-    if dirty or area ~= drawnArea or level ~= drawnLevel or size ~= drawnSize or scale ~= drawnScale
+    if dirty or area ~= drawnArea or size ~= drawnSize or scale ~= drawnScale
         or width ~= drawnWidth then
         dirty = false
-        drawnArea, drawnLevel, drawnSize, drawnScale, drawnWidth = area, level, size, scale, width
-        draw(area, level, scale)
+        drawnArea, drawnSize, drawnScale, drawnWidth = area, size, scale, width
+        draw(area, scale)
         ns.RedrawPaths()
     end
 end

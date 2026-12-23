@@ -28,6 +28,9 @@
  *                                              not been killed and waits for its grid to load), at
  *                                              the spawn point it is up at. The addon knows the
  *                                              paths from each spawn point
+ *       N,<entry>,<level>,<max level>,<elite>,<type>,<name>
+ *                                              in a dungeon, before the first of each: what the
+ *                                              addon doesn't know of it (<elite> 1 a rare elite)
  *   O:<req>:<quest>,<quest>,...
  *                            -> OR:<req>:<count>, any number of OD rows, OE:<req>
  *       <quest>,<objective>,<entry>,<map area>,<x>,<y>,<state>,<name>
@@ -40,8 +43,11 @@
  *                                              point (no player near, so not loaded), 2 dead and
  *                                              waiting to respawn at its spawn point
  *
- * <map area> is a WorldMapArea.dbc id: GetCurrentMapAreaID() - 1 on the client. Dalaran has a
- * map for each floor, asked for as id * 1000 + GetCurrentMapDungeonLevel(). The answers use
+ * <map area> is a WorldMapArea.dbc id: GetCurrentMapAreaID() - 1 on the client. Dalaran and most
+ * dungeons have a map for each floor, asked for as id * 1000 + floor (GetCurrentMapDungeonLevel(),
+ * less 1 where DungeonUsesTerrainMap()). The starting zone, cave and dungeon maps a client patch
+ * adds have ids the server's own files lack (QuestMapMaps.h). A dungeon's rares and chests are
+ * those of the instance the player is in: from outside there are none to tell of. The answers use
  * other words than the requests because without this module the server hands the addon its own
  * whisper back, and that must never read as an answer.
  *
@@ -70,6 +76,7 @@
 #include "Player.h"
 #include "PoolMgr.h"
 #include "QuestDef.h"
+#include "QuestMapMaps.h"
 #include "ScriptMgr.h"
 #include "StringFormat.h"
 #include "Timer.h"
@@ -259,6 +266,10 @@ namespace QuestMap
             uint16 x = 0; // 1/10000 of the map, from the left
             uint16 y = 0; // ... and from the top
             uint32 phaseMask = PHASEMASK_NORMAL;
+            uint32 spawnMask = 0; // the difficulties of a dungeon it spawns in
+            float worldX = 0.0f;
+            float worldY = 0.0f;
+            float worldZ = 0.0f;
             // The game events the spawn is listed under: > 0 out only while that one runs, < 0 gone
             // while it runs.
             std::vector<int16> events;
@@ -305,6 +316,7 @@ namespace QuestMap
         // A zone map (a WorldMapArea row): the zone it draws and its corners in world coordinates.
         struct MapArea
         {
+            uint32 id = 0;
             uint32 map = 0;
             uint32 zone = 0;
             float left = 0.0f;   // world y at the map's left edge
@@ -314,9 +326,21 @@ namespace QuestMap
             // The heights a floor takes its spawns from; a zone map takes every height.
             float minHeight = std::numeric_limits<float>::lowest();
             float maxHeight = std::numeric_limits<float>::max();
+            // A starting zone's map covers only these areas of its zone; empty = the whole zone.
+            std::unordered_set<uint32> areas;
+            // A cave, or a floor of a dungeon with several: its lists hold everything within its
+            // corners until it is first asked for, when Sift() keeps what is really in it.
+            bool sifted = true;
             std::vector<Giver> givers;
             std::vector<Chest> chests; // every place a treasure chest can be, up or not
             std::vector<Rare> rares;   // every place a rare creature can spawn, alive or not
+        };
+
+        // The zone and area a spawn stands in.
+        struct Place
+        {
+            uint32 zone = 0;
+            uint32 area = 0;
         };
 
         struct SessionState
@@ -345,6 +369,11 @@ namespace QuestMap
         std::unordered_set<uint32> sMovingEntries;
         std::unordered_map<uint32, std::vector<uint32>> sCreditSources;
         std::unordered_map<uint32, std::vector<uint32>> sItemDroppers;
+
+        // Caves and dungeons (QuestMapMaps.h), by the map they are on: a cave's map id, or a
+        // dungeon's and those of its floors.
+        std::unordered_map<uint32, std::vector<uint32>> sCaves;
+        std::unordered_map<uint32, std::vector<uint32>> sDungeons;
 
         // ---- transport -------------------------------------------------------------------------
 
@@ -453,15 +482,32 @@ namespace QuestMap
 
         // ---- the index -------------------------------------------------------------------------
 
-        void LoadSavedZones(std::unordered_map<uint32, uint32>& zones, char const* table)
+        void LoadSavedZones(std::unordered_map<uint32, Place>& zones, char const* table)
         {
-            if (QueryResult result = WorldDatabase.Query("SELECT CAST(guid AS UNSIGNED), CAST(zoneId AS UNSIGNED) "
-                "FROM {} WHERE zoneId <> 0", table))
+            if (QueryResult result = WorldDatabase.Query("SELECT CAST(guid AS UNSIGNED), CAST(zoneId AS UNSIGNED), "
+                "CAST(areaId AS UNSIGNED) FROM {} WHERE zoneId <> 0 AND areaId <> 0", table))
                 do
                 {
                     Field* fields = result->Fetch();
-                    zones[uint32(fields[0].Get<uint64>())] = uint32(fields[1].Get<uint64>());
+                    zones[uint32(fields[0].Get<uint64>())] = { uint32(fields[1].Get<uint64>()), uint32(fields[2].Get<uint64>()) };
                 } while (result->NextRow());
+        }
+
+        // The core's map for a place, with the place's terrain and buildings loaded. The core loads
+        // them only after its first look at a place, which then sees no buildings: a spawn in the
+        // Undercity would be put in Tirisfal Glades.
+        Map* LoadedMap(uint32 mapId, float x, float y)
+        {
+            Map* map = sMapMgr->CreateBaseMap(mapId);
+            map->EnsureGridCreated(Acore::ComputeGridCoord(x, y));
+            return map;
+        }
+
+        Place FindPlace(uint32 phaseMask, uint32 mapId, float x, float y, float z)
+        {
+            Place place;
+            LoadedMap(mapId, x, y)->GetZoneAndAreaId(phaseMask, place.zone, place.area, x, y, z);
+            return place;
         }
 
         // The quests that belong to a game event, whoever gives them.
@@ -593,6 +639,7 @@ namespace QuestMap
             {
                 DBCFileLoader::Record row = dbc.getRecord(i);
                 MapArea area;
+                area.id = row.getUInt(0);
                 area.map = row.getUInt(1);
                 area.zone = row.getUInt(2);
                 area.left = row.getFloat(4);
@@ -602,9 +649,9 @@ namespace QuestMap
                 // Continents and the world show no givers; a row without corners can't place one.
                 if (!area.zone || area.left == area.right || area.top == area.bottom)
                     continue;
-                uint32 id = row.getUInt(0);
+                uint32 id = area.id;
+                byZone[area.zone].push_back(id);
                 sAreas[id] = std::move(area);
-                byZone[sAreas[id].zone].push_back(id);
             }
             return true;
         }
@@ -643,9 +690,163 @@ namespace QuestMap
                 else
                     area.maxHeight = DALARAN_STREETS;
                 uint32 id = DALARAN_AREA * FLOOR_AREA_FACTOR + floor;
+                area.id = id;
                 sAreas[id] = std::move(area);
                 byZone[DALARAN_ZONE].push_back(id);
             }
+        }
+
+        // Adds the maps the server's own files lack (QuestMapMaps.h): the starting zones and caves
+        // of a client patch, and the floors of dungeons.
+        void LoadExtraMaps(std::unordered_map<uint32, std::vector<uint32>>& byZone)
+        {
+            sCaves.clear();
+            sDungeons.clear();
+
+            // `entry` is a row with an id's corners.
+            auto add = [](uint32 id, uint32 map, uint32 zone, auto const& entry) -> MapArea&
+            {
+                MapArea area;
+                area.id = id;
+                area.map = map;
+                area.zone = zone;
+                area.left = entry.left;
+                area.right = entry.right;
+                area.top = entry.top;
+                area.bottom = entry.bottom;
+                return sAreas[id] = std::move(area);
+            };
+
+            for (Maps::Zone const& zone : Maps::ZONES)
+            {
+                add(zone.id, zone.map, zone.zone, zone);
+                std::vector<uint32>& ids = byZone[zone.zone];
+                if (std::find(ids.begin(), ids.end(), zone.id) == ids.end())
+                    ids.push_back(zone.id);
+            }
+            for (Maps::ZoneArea const& part : Maps::ZONE_AREAS)
+                sAreas[part.id].areas.insert(part.area);
+
+            for (Maps::Zone const& cave : Maps::CAVES)
+            {
+                add(cave.id, cave.map, cave.zone, cave).sifted = false;
+                sCaves[cave.map].push_back(cave.id);
+            }
+
+            for (Maps::Dungeon const& dungeon : Maps::DUNGEONS)
+            {
+                std::vector<uint32>& ids = sDungeons[dungeon.map];
+                if (dungeon.terrain)
+                {
+                    add(dungeon.id, dungeon.map, dungeon.zone, dungeon);
+                    ids.push_back(dungeon.id);
+                }
+                for (Maps::Floor const& floor : Maps::FLOORS)
+                {
+                    uint32 id = dungeon.id * FLOOR_AREA_FACTOR + floor.floor;
+                    if (floor.id != dungeon.id || std::find(ids.begin(), ids.end(), id) != ids.end())
+                        continue;
+                    add(id, dungeon.map, dungeon.zone, floor);
+                    ids.push_back(id);
+                }
+                if (ids.size() > 1)
+                    for (uint32 id : ids)
+                        sAreas[id].sifted = false;
+            }
+        }
+
+        // The part of a building a spawn stands in, by the ids of WMOAreaTable.dbc.
+        bool FindBuilding(Giver const& giver, int32& root, int32& set, int32& group)
+        {
+            uint32 flags = 0;
+            // From a little above the floor, so that one at its very height still finds it.
+            return LoadedMap(giver.map, giver.worldX, giver.worldY)->GetAreaInfo(giver.phaseMask, giver.worldX,
+                giver.worldY, giver.worldZ + 1.0f, flags, set, root, group);
+        }
+
+        // The map of the cave a spawn is in, or 0.
+        uint32 FindCave(Giver const& giver)
+        {
+            int32 root = 0, set = 0, group = 0;
+            if (!FindBuilding(giver, root, set, group))
+                return 0;
+            for (Maps::Building const& part : Maps::CAVE_BUILDINGS)
+                if (part.root == root && part.set == set && part.group == group)
+                    return part.id;
+            return 0;
+        }
+
+        // The map of the dungeon floor a spawn is on, chosen the way the client does, or 0.
+        uint32 FindFloor(Giver const& giver)
+        {
+            uint32 dungeonMap = 0;
+            int32 root = 0, set = 0, group = 0;
+            if (FindBuilding(giver, root, set, group))
+            {
+                float height = std::numeric_limits<float>::lowest();
+                for (Maps::FloorGroup const& part : Maps::FLOOR_GROUPS)
+                    if (part.map == giver.map && part.group == group && part.minHeight <= giver.worldZ && part.minHeight > height)
+                    {
+                        height = part.minHeight;
+                        dungeonMap = part.dungeonMap;
+                    }
+            }
+            if (!dungeonMap)
+                for (Maps::FloorRegion const& region : Maps::FLOOR_REGIONS)
+                    if (region.map == giver.map && giver.worldX >= region.minX && giver.worldX <= region.maxX
+                        && giver.worldY >= region.minY && giver.worldY <= region.maxY)
+                        dungeonMap = region.dungeonMap;
+            if (dungeonMap)
+                for (Maps::Floor const& floor : Maps::FLOORS)
+                    if (floor.dungeonMap == dungeonMap)
+                        return floor.id * FLOOR_AREA_FACTOR + floor.floor;
+
+            for (Maps::Dungeon const& dungeon : Maps::DUNGEONS)
+                if (dungeon.map == giver.map && dungeon.terrain)
+                    return dungeon.id;
+            return 0;
+        }
+
+        // Adds a quest giver's pin to a map, unless it has one there or enough of them.
+        bool AddPin(std::vector<Giver>& givers, Giver&& giver)
+        {
+            uint32 same = 0;
+            for (Giver& other : givers)
+            {
+                if (other.entry != giver.entry || other.object != giver.object)
+                    continue;
+                ++same;
+                if (std::abs(int32(other.x) - int32(giver.x)) < SAME_PLACE * 10000.0f
+                    && std::abs(int32(other.y) - int32(giver.y)) < SAME_PLACE * 10000.0f
+                    && other.phaseMask == giver.phaseMask && other.events == giver.events)
+                {
+                    other.spawnMask |= giver.spawnMask;
+                    return false;
+                }
+            }
+            if (same >= sConfig.maxPinsPerGiver)
+                return false;
+            givers.push_back(std::move(giver));
+            return true;
+        }
+
+        // Leaves only what is really in a cave or on a dungeon's floor in its lists. Done when the
+        // map is first asked for, as it takes the terrain and buildings around each spawn.
+        void Sift(MapArea& area)
+        {
+            if (area.sifted)
+                return;
+            area.sifted = true;
+
+            bool dungeon = sDungeons.count(area.map) != 0;
+            auto elsewhere = [&](Giver const& giver) { return (dungeon ? FindFloor(giver) : FindCave(giver)) != area.id; };
+            std::vector<Giver> givers;
+            for (Giver& giver : area.givers)
+                if (!elsewhere(giver))
+                    AddPin(givers, std::move(giver));
+            area.givers = std::move(givers);
+            std::erase_if(area.chests, [&](Chest const& chest) { return elsewhere(chest.place); });
+            std::erase_if(area.rares, [&](Rare const& rare) { return elsewhere(rare.place); });
         }
 
         // The creatures quest objectives count, where they spawn, and which of them move about:
@@ -653,7 +854,7 @@ namespace QuestMap
         // picked from several spawn points by a pool; and that are in no more than
         // QuestMap.MovingTargetMaxPlaces places at once. Zones not saved yet are worked out when
         // first asked for, so this adds nothing to a first start.
-        void BuildTargets(std::unordered_map<uint32, uint32> const& savedZones,
+        void BuildTargets(std::unordered_map<uint32, Place> const& savedZones,
             std::unordered_map<uint32, std::vector<int16>> const& events)
         {
             sTargets.clear();
@@ -762,7 +963,7 @@ namespace QuestMap
                     SetProgressionGate(target.place, data.ScriptId ? data.ScriptId : creature->ScriptID);
                     if (saved != savedZones.end())
                     {
-                        target.place.zone = saved->second;
+                        target.place.zone = saved->second.zone;
                         target.located = true;
                     }
                     target.spawn = spawnId;
@@ -819,6 +1020,7 @@ namespace QuestMap
             // Quest targets are placed on zone maps only: TomTom has no floors.
             sZoneAreas = byZone;
             LoadDalaranFloors(byZone);
+            LoadExtraMaps(byZone);
 
             std::unordered_set<uint32> creatures;
             for (auto const& relation : *sObjectMgr->GetCreatureQuestRelationMap())
@@ -832,8 +1034,8 @@ namespace QuestMap
             LoadItemQuests();
             LoadTreasures();
 
-            std::unordered_map<uint32, uint32> savedCreatures;
-            std::unordered_map<uint32, uint32> savedObjects;
+            std::unordered_map<uint32, Place> savedCreatures;
+            std::unordered_map<uint32, Place> savedObjects;
             LoadSavedZones(savedCreatures, "creature");
             LoadSavedZones(savedObjects, "gameobject");
             std::unordered_map<uint32, std::vector<int16>> creatureEvents;
@@ -850,48 +1052,66 @@ namespace QuestMap
             // entries: the giver entries the spawn can be, with their scripts. A treasure chest
             // (chest = its spawn id) is placed the same way, but every one of its spawns is kept.
             auto place = [&](SpawnData const& data, std::vector<std::pair<uint32, uint32>> const& entries, bool object,
-                std::unordered_map<uint32, uint32>& saved, std::unordered_map<uint32, std::vector<int16>> const& events,
+                std::unordered_map<uint32, Place>& saved, std::unordered_map<uint32, std::vector<int16>> const& events,
                 char const* table, ObjectGuid::LowType chest, bool rare = false)
             {
+                // The maps to try: those of the spawn's zone and of its map's caves, or its dungeon's.
+                std::vector<uint32> areas;
+                uint32 area = 0;
                 MapEntry const* map = sMapStore.LookupEntry(data.mapid);
-                if (!map || map->Instanceable())
+                if (!map)
                     return;
-
-                uint32 zone = 0;
-                auto itr = saved.find(data.spawnId);
-                if (itr != saved.end())
-                    zone = itr->second;
+                if (map->Instanceable())
+                {
+                    auto floors = sDungeons.find(data.mapid);
+                    if (floors == sDungeons.end())
+                        return;
+                    areas = floors->second;
+                }
                 else
                 {
-                    uint32 area = 0;
-                    sMapMgr->GetZoneAndAreaId(data.phaseMask, zone, area, data.mapid, data.posX, data.posY, data.posZ);
-                    // A first start may load a lot of terrain here, before the world loop runs:
-                    // keep the freeze detector (MaxCoreStuckTime) from taking it for a hang.
-                    if (++computed % 200 == 0)
-                        ++World::m_worldLoopCounter;
-                    if (sConfig.saveZoneData && zone)
-                        trans->Append("UPDATE {} SET zoneId = {}, areaId = {} WHERE guid = {}", table, zone, area, data.spawnId);
-                    // A spawn placed twice (a quest giver that is also a rare or a chest) is worked
-                    // out and saved once.
-                    saved[data.spawnId] = zone;
+                    uint32 zone = 0;
+                    auto itr = saved.find(data.spawnId);
+                    if (itr != saved.end())
+                    {
+                        zone = itr->second.zone;
+                        area = itr->second.area;
+                    }
+                    else
+                    {
+                        Place found = FindPlace(data.phaseMask, data.mapid, data.posX, data.posY, data.posZ);
+                        zone = found.zone;
+                        area = found.area;
+                        // A first start may load a lot of terrain here, before the world loop runs:
+                        // keep the freeze detector (MaxCoreStuckTime) from taking it for a hang.
+                        if (++computed % 200 == 0)
+                            ++World::m_worldLoopCounter;
+                        if (sConfig.saveZoneData && zone)
+                            trans->Append("UPDATE {} SET zoneId = {}, areaId = {} WHERE guid = {}", table, zone, area, data.spawnId);
+                        // A spawn placed twice (a quest giver that is also a rare or a chest) is
+                        // worked out and saved once.
+                        saved[data.spawnId] = found;
+                    }
+
+                    if (auto zones = byZone.find(zone); zones != byZone.end())
+                        areas = zones->second;
+                    if (auto caves = sCaves.find(data.mapid); caves != sCaves.end())
+                        areas.insert(areas.end(), caves->second.begin(), caves->second.end());
                 }
 
-                auto areas = byZone.find(zone);
-                if (areas == byZone.end())
-                    return;
-
                 auto event = events.find(data.spawnId);
-                for (uint32 id : areas->second)
+                for (uint32 id : areas)
                 {
                     for (auto const& [entry, scriptId] : entries)
                     {
-                        MapArea& area = sAreas[id];
-                        if (area.map != data.mapid || data.posZ < area.minHeight || data.posZ >= area.maxHeight)
+                        MapArea& target = sAreas[id];
+                        if (target.map != data.mapid || data.posZ < target.minHeight || data.posZ >= target.maxHeight
+                            || (!target.areas.empty() && !target.areas.count(area)))
                             continue;
 
                         // World y runs right to left across a map, world x top to bottom.
-                        float x = (data.posY - area.left) / (area.right - area.left);
-                        float y = (data.posX - area.top) / (area.bottom - area.top);
+                        float x = (data.posY - target.left) / (target.right - target.left);
+                        float y = (data.posX - target.top) / (target.bottom - target.top);
                         if (!(x >= 0.0f && x <= 1.0f && y >= 0.0f && y <= 1.0f))
                             continue;
 
@@ -899,44 +1119,36 @@ namespace QuestMap
                         giver.entry = entry;
                         giver.object = object;
                         giver.map = data.mapid;
-                        giver.zone = zone;
+                        giver.zone = target.zone;
                         giver.x = uint16(std::lround(x * 10000.0f));
                         giver.y = uint16(std::lround(y * 10000.0f));
                         giver.phaseMask = data.phaseMask;
+                        giver.spawnMask = data.spawnMask;
+                        giver.worldX = data.posX;
+                        giver.worldY = data.posY;
+                        giver.worldZ = data.posZ;
                         if (event != events.end())
                             giver.events = event->second;
                         SetProgressionGate(giver, scriptId);
                         if (rare)
                         {
-                            area.rares.push_back({ std::move(giver), data.spawnId,
+                            target.rares.push_back({ std::move(giver), data.spawnId,
                                 sPoolMgr->IsPartOfAPool<Creature>(data.spawnId) != 0 });
                             ++rares;
                             continue;
                         }
                         if (chest)
                         {
-                            area.chests.push_back({ std::move(giver), chest, sPoolMgr->IsPartOfAPool<GameObject>(chest) });
+                            target.chests.push_back({ std::move(giver), chest, sPoolMgr->IsPartOfAPool<GameObject>(chest) });
                             ++chests;
                             continue;
                         }
 
-                        uint32 same = 0;
-                        bool duplicate = false;
-                        for (Giver const& other : area.givers)
-                        {
-                            if (other.entry != entry || other.object != object)
-                                continue;
-                            ++same;
-                            if (std::fabs(other.x / 10000.0f - x) < SAME_PLACE && std::fabs(other.y / 10000.0f - y) < SAME_PLACE
-                                && other.phaseMask == data.phaseMask
-                                && other.events == (event != events.end() ? event->second : std::vector<int16>()))
-                                duplicate = true;
-                        }
-                        if (duplicate || same >= sConfig.maxPinsPerGiver)
-                            continue;
-
-                        area.givers.push_back(std::move(giver));
-                        ++pins;
+                        // A map still to be sifted keeps them all for now.
+                        if (!target.sifted)
+                            target.givers.push_back(std::move(giver));
+                        else if (AddPin(target.givers, std::move(giver)))
+                            ++pins;
                     }
                 }
             };
@@ -1084,6 +1296,20 @@ namespace QuestMap
             return true;
         }
 
+        // The phase a player sees a map in: their own where they stand; anywhere else, the normal one.
+        uint32 PhaseOn(Player* player, MapArea const& area)
+        {
+            bool there = sDungeons.count(area.map) ? player->GetMapId() == area.map : player->GetZoneId() == area.zone;
+            return there ? player->GetPhaseMask() : PHASEMASK_NORMAL;
+        }
+
+        // Whether a spawn is one of the difficulty of the player's instance. True outside of one.
+        bool InDifficulty(Player* player, Giver const& giver)
+        {
+            Map* map = player->GetMap();
+            return !map || !map->Instanceable() || map->GetId() != giver.map || (giver.spawnMask & (1 << map->GetSpawnMode()));
+        }
+
         // Whether the player's progression has opened the map's continent. Checked before a map is
         // created to answer, so that browsing a locked continent's map doesn't create it.
         bool MapShown(Viewer const& viewer, MapArea const& area)
@@ -1093,6 +1319,22 @@ namespace QuestMap
             place.zone = area.zone;
             place.phaseMask = viewer.phaseMask;
             return Shows(viewer, place);
+        }
+
+        // The map that tells what is up on a zone map now, or null when there is nothing to tell: its
+        // continent isn't open yet, or it is a dungeon the player isn't in.
+        Map* LiveMap(Viewer const& viewer, MapArea& area)
+        {
+            if (!MapShown(viewer, area))
+                return nullptr;
+            Map* map = nullptr;
+            if (!sDungeons.count(area.map))
+                map = sMapMgr->CreateBaseMap(area.map);
+            else if (viewer.player->GetMapId() == area.map)
+                map = viewer.player->GetMap();
+            if (map)
+                Sift(area);
+            return map;
         }
 
         bool IsFriendly(Viewer const& viewer, uint32 factionTemplate)
@@ -1165,15 +1407,21 @@ namespace QuestMap
                 Send(player, "AE:" + req);
                 return;
             }
-            MapArea const& area = itr->second;
+            MapArea& area = itr->second;
 
             Viewer viewer;
             viewer.player = player;
             viewer.faction = player->GetFactionTemplateEntry();
             viewer.everything = player->IsGameMaster();
             viewer.progression = ProgressionState(player);
-            // The player's phase is the one where they stand; anywhere else they'd see the normal one.
-            viewer.phaseMask = player->GetZoneId() == area.zone ? player->GetPhaseMask() : PHASEMASK_NORMAL;
+            viewer.phaseMask = PhaseOn(player, area);
+            if (!MapShown(viewer, area))
+            {
+                Send(player, Acore::StringFormat("AR:{}:{}:0", req, id));
+                Send(player, "AE:" + req);
+                return;
+            }
+            Sift(area);
 
             int locale = player->GetSession()->GetSessionDbLocaleIndex();
             std::size_t const budget = MAX_PAYLOAD - std::string("AD:" + req).size() - 1;
@@ -1183,7 +1431,7 @@ namespace QuestMap
             {
                 if (count >= MAX_GIVERS)
                     break;
-                if (!Shows(viewer, giver))
+                if (!Shows(viewer, giver) || !InDifficulty(player, giver))
                     continue;
 
                 std::string name;
@@ -1319,15 +1567,15 @@ namespace QuestMap
             auto itr = sAreas.find(id);
             if (itr != sAreas.end() && !itr->second.chests.empty())
             {
-                MapArea const& area = itr->second;
+                MapArea& area = itr->second;
                 Viewer viewer;
                 viewer.player = player;
                 viewer.everything = player->IsGameMaster();
                 viewer.progression = ProgressionState(player);
-                viewer.phaseMask = player->GetZoneId() == area.zone ? player->GetPhaseMask() : PHASEMASK_NORMAL;
+                viewer.phaseMask = PhaseOn(player, area);
 
                 // A continent nobody has been to yet is created here, which spawns its pools.
-                Map* map = MapShown(viewer, area) ? sMapMgr->CreateBaseMap(area.map) : nullptr;
+                Map* map = LiveMap(viewer, area);
                 if (map)
                 {
                     int locale = player->GetSession()->GetSessionDbLocaleIndex();
@@ -1336,7 +1584,7 @@ namespace QuestMap
                     std::unordered_set<uint32> named; // kinds of chest already described
                     for (Chest const& chest : area.chests)
                     {
-                        if (!IsUp(map, chest, now) || !Shows(viewer, chest.place))
+                        if (!InDifficulty(player, chest.place) || !IsUp(map, chest, now) || !Shows(viewer, chest.place))
                             continue;
 
                         uint32 entry = chest.place.entry;
@@ -1405,33 +1653,51 @@ namespace QuestMap
             }
 
             std::vector<std::string> rows;
+            uint32 count = 0;
             auto itr = sAreas.find(id);
             if (itr != sAreas.end() && !itr->second.rares.empty())
             {
-                MapArea const& area = itr->second;
+                MapArea& area = itr->second;
                 Viewer viewer;
                 viewer.player = player;
                 viewer.everything = player->IsGameMaster();
                 viewer.progression = ProgressionState(player);
-                viewer.phaseMask = player->GetZoneId() == area.zone ? player->GetPhaseMask() : PHASEMASK_NORMAL;
+                viewer.phaseMask = PhaseOn(player, area);
 
-                Map* map = MapShown(viewer, area) ? sMapMgr->CreateBaseMap(area.map) : nullptr;
+                Map* map = LiveMap(viewer, area);
                 if (map)
                 {
                     time_t const now = GameTime::GetGameTime().count();
+                    int locale = player->GetSession()->GetSessionDbLocaleIndex();
+                    std::size_t const budget = MAX_PAYLOAD - std::string("RD:" + req).size() - 1;
                     std::unordered_set<std::string> listed;
+                    std::unordered_set<uint32> named; // the dungeon's rares already described
                     for (Rare const& rare : area.rares)
                     {
-                        if (!Shows(viewer, rare.place) || !IsAlive(map, rare, now))
+                        if (!InDifficulty(player, rare.place) || !Shows(viewer, rare.place) || !IsAlive(map, rare, now))
                             continue;
-                        std::string row = Acore::StringFormat("{},{},{}", rare.place.entry, rare.place.x, rare.place.y);
+                        uint32 entry = rare.place.entry;
+                        CreatureTemplate const* creature = map->Instanceable() ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
+                        if (creature && named.insert(entry).second)
+                        {
+                            std::string name = creature->Name;
+                            if (CreatureLocale const* names = sObjectMgr->GetCreatureLocale(entry))
+                                ObjectMgr::GetLocaleString(names->Name, locale, name);
+                            rows.push_back(Fit(Acore::StringFormat("N,{},{},{},{},{},", entry, uint32(creature->minlevel),
+                                uint32(creature->maxlevel), creature->rank == RANK_RARE_ELITE ? 1 : 0, uint32(creature->type)),
+                                name, budget));
+                        }
+                        std::string row = Acore::StringFormat("{},{},{}", entry, rare.place.x, rare.place.y);
                         if (listed.insert(row).second)
+                        {
                             rows.push_back(std::move(row));
+                            ++count;
+                        }
                     }
                 }
             }
 
-            Send(player, Acore::StringFormat("RR:{}:{}:{}", req, id, rows.size()));
+            Send(player, Acore::StringFormat("RR:{}:{}:{}", req, id, count));
             SendRows(player, "RD:" + req, rows);
             Send(player, "RE:" + req);
         }
@@ -1487,9 +1753,7 @@ namespace QuestMap
                 // Worked out once, the first time it is asked for: a spawn whose zone isn't saved.
                 if (!target.located)
                 {
-                    uint32 area = 0;
-                    sMapMgr->GetZoneAndAreaId(target.place.phaseMask, target.place.zone, area, target.place.map,
-                        target.x, target.y, target.z);
+                    target.place.zone = FindPlace(target.place.phaseMask, target.place.map, target.x, target.y, target.z).zone;
                     target.located = true;
                 }
                 if (!Shows(viewer, target.place))

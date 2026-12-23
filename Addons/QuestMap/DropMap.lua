@@ -30,6 +30,8 @@ local answers = {}                 -- area -> { time, quests = { [id] = { level,
 local incoming = {}                -- request id -> the answer being received
 local asked = {}                   -- area -> when a request for it counts as lost
 local holdUntil, requests = 0, 0
+local sent = {}                    -- request id -> when it was sent
+local invalidated = -1             -- when the quests last changed
 local pool, used = {}, 0
 local shown = {}                   -- the rows of Drops.lua drawn on the map on screen
 local drawn = {}                   -- what they were last drawn for
@@ -87,7 +89,10 @@ local function receive(message)
         if not answer then return end
         incoming[id] = nil
         asked[answer.area] = nil
-        answers[answer.area] = { time = GetTime(), quests = answer.quests }
+        -- One asked for before the quests last changed is shown, but asked for again.
+        local stale = (sent[id] or 0) <= invalidated
+        sent[id] = nil
+        answers[answer.area] = { time = stale and -MAP_AGE or GetTime(), quests = answer.quests }
         dirty = true
     elseif command == "ERR" and rest == "busy" and id:match("^drop") then
         wipe(asked)
@@ -122,7 +127,7 @@ end
 
 local function ensure(area)
     local now, answer = GetTime(), answers[area]
-    if now < holdUntil or (answer and now - answer.time < MAP_AGE) or (asked[area] and now < asked[area]) then
+    if ns.ServerOff() or now < holdUntil or (answer and now - answer.time < MAP_AGE) or (asked[area] and now < asked[area]) then
         return
     end
     local list = questList(area)
@@ -133,6 +138,7 @@ local function ensure(area)
     end
     asked[area] = now + TIMEOUT
     requests = requests + 1
+    sent["drop" .. requests] = now
     SendAddonMessage(PREFIX, "I:drop" .. requests .. ":" .. area .. ":" .. list, "WHISPER", UnitName("player"))
 end
 
@@ -147,6 +153,7 @@ end
 -- Quests changed: what was answered no longer holds. Wait for the server to catch up.
 function ns.InvalidateDrops()
     for _, answer in pairs(answers) do answer.time = -MAP_AGE end
+    invalidated = GetTime()
     holdUntil = GetTime() + 1
 end
 
@@ -312,7 +319,7 @@ local function draw(area, scale)
     local opacity = {}
     for _, item in ipairs(shown) do opacity[item.row] = item.opacity end
     shown, hovered = {}, nil
-    if ns.char.drops and config.questGivers ~= false and GetCurrentMapDungeonLevel() == 0 and answer then
+    if ns.char.drops and config.questGivers ~= false and answer then
         for _, row in ipairs(DATA[area] or {}) do
             local quest = questFor(row, answer, config)
             if quest then
@@ -366,24 +373,24 @@ end
 local function update(_, elapsed)
     fade(elapsed)
     -- A new map is drawn at once; the rest is checked every STEP.
-    local area, level = (GetCurrentMapAreaID() or 0) - 1, GetCurrentMapDungeonLevel()
+    local area = ns.MapKey()
     elapsedSince = elapsedSince + elapsed
-    if elapsedSince < STEP and not dirty and area == drawn.area and level == drawn.level then return end
+    if elapsedSince < STEP and not dirty and area == drawn.area then return end
     elapsedSince = 0
     local map = DragonUI and DragonUI.WorldMap
     local scale = map and map.canvasScale or 1
     local size = ns.db.mapSize
     if area ~= shownArea then shownArea, shownAt = area, GetTime() end
-    if DATA[area] and level == 0 and ns.char.drops and GetTime() - shownAt >= DELAY then ensure(area) end
+    if DATA[area] and ns.char.drops and GetTime() - shownAt >= DELAY then ensure(area) end
 
     local config = dragonConfig()
     local width = WorldMapButton:GetWidth()
     local filters = tostring(config.questGivers) .. tostring(config.trivialQuests)
         .. tostring(config.repeatableQuests) .. tostring(ns.char.rares) .. ns.RareVersion()
-    if dirty or area ~= drawn.area or level ~= drawn.level or size ~= drawn.size or scale ~= drawn.scale
+    if dirty or area ~= drawn.area or size ~= drawn.size or scale ~= drawn.scale
         or width ~= drawn.width or filters ~= drawn.filters then
         dirty = false
-        drawn.area, drawn.level, drawn.size, drawn.scale = area, level, size, scale
+        drawn.area, drawn.size, drawn.scale = area, size, scale
         drawn.width, drawn.filters = width, filters
         draw(area, scale)
         ns.RedrawPaths()

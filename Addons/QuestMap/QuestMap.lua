@@ -11,7 +11,7 @@ local _, ns = ...
 
 local DATA = QuestMapData or {}
 local MAPS = QuestMapAreas or {}   -- area -> { map, left, right, top, bottom }
--- Maps with a map per floor (Dalaran) are listed once for each, under ns.PlaceKey(area, floor).
+-- Maps with a map per floor (Dalaran, dungeons) are listed once for each, under ns.PlaceKey(area, floor).
 for area, floors in pairs(QuestMapFloors or {}) do
     for level, bounds in pairs(floors) do MAPS[ns.PlaceKey(area, level)] = bounds end
 end
@@ -24,6 +24,7 @@ local RETRY = 1.5          -- after "busy"
 local MAP_AGE = 30         -- seconds an answer serves the world map
 local MINIMAP_AGE = 300    -- ... and the minimap, before asking again
 local STEP = 0.05          -- seconds between checks
+local FLOOR_CHECK = 2      -- seconds between checks of the dungeon floor the player is on
 local COLOR = { 1, 0.72, 0, 0.5 }
 local HIGHLIGHT = { 0.93, 0.46, 0.13, 0.8 }
 
@@ -49,6 +50,8 @@ local incoming = {}        -- request id -> the answer being received
 local asked = {}           -- area -> when a request for it counts as lost
 local holdUntil = 0        -- no requests before this
 local requests = 0
+local sent = {}            -- request id -> when it was sent
+local invalidated = -1     -- when the quests last changed
 
 local decoded = {}         -- route string -> runs of {x, y, ...} in 0-1
 local worldShapes = {}     -- route string -> prepared polylines for the world map
@@ -59,11 +62,15 @@ local homeArea             -- the key of the map the player is on: its area, or 
 local homeFile             -- ... and its name, with the floor, as DragonUI keys its entrances
 local rehome = true
 local nextLocate = 0
+local nextFloor = 0
 local miniRoutes = {}      -- the home area's paths in yards
 local miniStale = true
 local miniPins, pinsUsed = {}, 0
+local pinsDrawn = {}       -- what they were last placed from
 local servicePins, servicesUsed = {}, 0
+local servicesDrawn = {}
 local floorPins, floorUsed = {}, 0
+local floorDrawn = {}
 local spotPins, spotsUsed = {}, 0  -- the minimap's rare skulls and treasure chests
 local spotsDrawn = {}              -- what they were last placed from
 local indoors, zooming = false, false
@@ -113,7 +120,7 @@ local function decode(route)
         runs = {}
         for part in route:gmatch("[^;]+") do
             local run = {}
-            for value in part:gmatch("%d+") do
+            for value in part:gmatch("%-?%d+") do
                 run[#run + 1] = tonumber(value) / 10000
             end
             runs[#runs + 1] = run
@@ -138,15 +145,20 @@ local englishNames = GetLocale() == "enUS" or GetLocale() == "enGB"
 
 -- Calls add(name, route) for each path of a giver on the area with a quest to show.
 local function eachRoute(areaId, add)
-    local area, answer = DATA[areaId], answers[areaId]
+    -- A starting zone's paths are listed for the zone it is part of.
+    local parent = ns.ParentOf(areaId)
+    local area, answer = DATA[parent or areaId], answers[areaId]
     if not (db.enabled and area and answer) then return end
     local done = {}
     for _, giver in ipairs(answer.givers) do
         if db.trivial or not giver.trivial then
-            local found = lookup(area, giver.x, giver.y)
+            local x, y = giver.x, giver.y
+            if parent then x, y = ns.ToParent(areaId, x, y) end
+            local found = lookup(area, x, y)
             if found then
                 for i = 1, #found, 2 do
                     local name, route = found[i], found[i + 1]
+                    if parent then route = ns.RouteFromParent(areaId, route) end
                     -- Another creature can share the spot. Names only compare in English.
                     if not done[route] and (not englishNames or name == giver.name) then
                         done[route] = true
@@ -226,14 +238,9 @@ local function buildMiniRoutes()
     end)
 end
 
--- The key of the map on screen, or of the one selected while it's closed.
-local function selectedKey()
-    return ns.PlaceKey(GetCurrentMapAreaID() - 1, GetCurrentMapDungeonLevel())
-end
-
 local function setHome()
     SetMapToCurrentZone()
-    local area = selectedKey()
+    local area = ns.MapKey()
     local level = GetCurrentMapDungeonLevel()
     homeFile = (GetMapInfo() or "") .. (level > 0 and level or "")
     rehome = false
@@ -243,10 +250,19 @@ local function setHome()
     end
 end
 
--- The player's place, east and south in yards, and the continent map it is on. The client only
--- tells it as a position on whatever map is selected.
+local lastPlace = {}       -- the player's place when it was last known
+
+-- While the world map shows another zone the client doesn't tell where the player is: still at the
+-- last place known, until they move.
+local function lastPosition()
+    if not WorldMapFrame:IsShown() or GetUnitSpeed("player") > 0 then lastPlace.x = nil end
+    if lastPlace.x then return lastPlace.x, lastPlace.y, lastPlace.map end
+end
+
+-- The player's place, east and south in yards, and the map (continent or dungeon) it is on. The
+-- client only tells it as a position on whatever map is selected.
 local function playerPosition()
-    if not WorldMapFrame:IsShown() and (rehome or selectedKey() ~= homeArea) then
+    if not WorldMapFrame:IsShown() and (rehome or ns.MapKey() ~= homeArea) then
         setHome()
     end
     local x, y = GetPlayerMapPosition("player")
@@ -255,12 +271,13 @@ local function playerPosition()
             nextLocate = GetTime() + 5
             setHome()
         end
-        return
+        return lastPosition()
     end
-    local area, level = GetCurrentMapAreaID() - 1, GetCurrentMapDungeonLevel()
-    local map = (level == 0 or ns.FloorMap(area, level)) and MAPS[ns.PlaceKey(area, level)]
-    if not map then return end
-    return -(map[2] + x * (map[3] - map[2])), -(map[4] + y * (map[5] - map[4])), map[1]
+    local map = MAPS[ns.MapKey()]
+    if not map then return lastPosition() end
+    lastPlace.x, lastPlace.y, lastPlace.map =
+        -(map[2] + x * (map[3] - map[2])), -(map[4] + y * (map[5] - map[4])), map[1]
+    return lastPlace.x, lastPlace.y, lastPlace.map
 end
 ns.PlayerPosition = playerPosition
 
@@ -383,6 +400,18 @@ end
 
 -- Minimap icons ------------------------------------------------------------------------------
 
+-- Whether icons last placed as `d` says would move by a visible amount or show something else;
+-- if so, d is brought up to date. a, b and c are whatever else they were placed from.
+local function changed(d, px, py, facing, k, size, square, round, a, b, c)
+    if d.x and abs(px - d.x) * k < 0.3 and abs(py - d.y) * k < 0.3 and abs(facing - d.facing) < 0.01
+        and k == d.k and size == d.size and square == d.square and round == d.round
+        and a == d.a and b == d.b and c == d.c then
+        return false
+    end
+    d.x, d.y, d.facing, d.k, d.size, d.square, d.round, d.a, d.b, d.c = px, py, facing, k, size, square, round, a, b, c
+    return true
+end
+
 -- The quests of a giver that the settings let the minimap show.
 local function shownQuests(giver)
     local shown = {}
@@ -428,6 +457,7 @@ end
 local function hidePins(from)
     for i = from, pinsUsed do miniPins[i]:Hide() end
     pinsUsed = from - 1
+    pinsDrawn.x = nil
 end
 
 local function drawPins()
@@ -446,6 +476,7 @@ local function drawPins()
     local square = GetMinimapShape and GetMinimapShape() == "SQUARE"
     -- DragonUI's mask is inset: keep the icons inside its narrowest part.
     local radius = math.min(w, h) / 2 * (minimapMask() and 0.86 or 1) - size * 0.3
+    if not changed(pinsDrawn, px, py, facing, k, size, square, radius, answer, db.trivial, db.repeatable) then return end
 
     local count = 0
     for _, giver in ipairs(answer.givers) do
@@ -484,6 +515,7 @@ end
 local function hideServices(from)
     for i = from, servicesUsed do servicePins[i]:Hide() end
     servicesUsed = from - 1
+    servicesDrawn.x = nil
 end
 
 local function drawServices()
@@ -501,18 +533,23 @@ local function drawServices()
     local size = db.minimapSize * pixelScale(Minimap)
     local square = GetMinimapShape and GetMinimapShape() == "SQUARE"
     local radius = math.min(w, h) / 2 * (minimapMask() and 0.86 or 1) - size * 0.3
+    local places, entrances = ns.PlacesShown(homeArea), ns.Entrances(homeFile)
+    if not changed(servicesDrawn, px, py, facing, k, size, square, radius, places, entrances) then return end
 
     -- Placed first, in the minimap's units from its centre, so that trainers can be grouped.
     local items = {}
+    local reach = math.max(w, h) / 2 + size * 4 -- further out, none can share an icon that shows
     local function add(shown)
         local place = shown.place
         local dx = (-(map[2] + place[2] / 10000 * (map[3] - map[2])) - px) * k
         local dy = (-(map[4] + place[3] / 10000 * (map[5] - map[4])) - py) * k
-        items[#items + 1] = { px = dx * c - dy * s, py = dx * s + dy * c,
-            place = place, category = shown.category }
+        local x, y = dx * c - dy * s, dx * s + dy * c
+        if abs(x) < reach and abs(y) < reach then
+            items[#items + 1] = { px = x, py = y, place = place, category = shown.category }
+        end
     end
-    for _, shown in ipairs(ns.PlacesShown(homeArea)) do add(shown) end
-    for _, shown in ipairs(ns.Entrances(homeFile)) do add(shown) end
+    for _, shown in ipairs(places) do add(shown) end
+    for _, shown in ipairs(entrances) do add(shown) end
 
     local count = 0
     for _, item in ipairs(ns.GroupTrainers(items, size)) do
@@ -592,14 +629,7 @@ local function drawSpots()
     local square = GetMinimapShape and GetMinimapShape() == "SQUARE"
     local round = math.min(w, h) / 2 * (minimapMask() and 0.86 or 1)
 
-    local d = spotsDrawn
-    if d.x and abs(px - d.x) * k < 0.3 and abs(py - d.y) * k < 0.3 and abs(facing - d.facing) < 0.01
-        and k == d.k and size == d.size and square == d.square and round == d.round
-        and rares == d.rares and chests == d.chests and targets == d.targets then
-        return
-    end
-    d.x, d.y, d.facing, d.k, d.size, d.square, d.round, d.rares, d.chests, d.targets =
-        px, py, facing, k, size, square, round, rares, chests, targets
+    if not changed(spotsDrawn, px, py, facing, k, size, square, round, rares, chests, targets) then return end
 
     local c, s = cos(facing), sin(facing)
     local left, spanX, top, spanY = map[2], map[3] - map[2], map[4], map[5] - map[4]
@@ -647,18 +677,19 @@ end
 local function ensure(area, maxAge)
     if not (area and MAPS[area]) then return end
     local now, answer = GetTime(), answers[area]
-    if now < holdUntil or (answer and now - answer.time < maxAge) or (asked[area] and now < asked[area]) then
+    if ns.ServerOff() or now < holdUntil or (answer and now - answer.time < maxAge) or (asked[area] and now < asked[area]) then
         return
     end
     asked[area] = now + TIMEOUT
     requests = requests + 1
+    sent["path" .. requests] = now
     SendAddonMessage(PREFIX, "A:path" .. requests .. ":" .. area, "WHISPER", UnitName("player"))
 end
 
 -- World map icons on floor maps --------------------------------------------------------------
 
--- DragonUI draws quest givers on zone maps only, so those of a floor (Dalaran) are drawn here,
--- following DragonUI's quest giver filters.
+-- DragonUI draws quest givers on zone maps only, so those of a floor (Dalaran, dungeons) are drawn
+-- here, following DragonUI's quest giver filters.
 
 local function floorPinEnter(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -671,18 +702,32 @@ local function floorPinEnter(self)
     GameTooltip:Show()
 end
 
+local icons = 0             -- goes up when the icons may have changed
+
 local function drawFloor()
-    local area, level = GetCurrentMapAreaID() - 1, GetCurrentMapDungeonLevel()
-    local items = {}
+    local key, area, level = ns.MapKey()
     local map = DragonUI and DragonUI.WorldMap
     local config = map and map:Config() or {}
     local scale = map and map.canvasScale or 1
     local width, height = WorldMapButton:GetWidth() * scale, WorldMapButton:GetHeight() * scale
 
-    if ns.FloorMap(area, level) and config.questGivers ~= false then
-        local key = ns.PlaceKey(area, level)
-        if GetTime() - shownAt >= DELAY then ensure(key, MAP_AGE) end
-        for _, giver in ipairs(answers[key] and answers[key].givers or {}) do
+    local shown = ns.FloorMap(area, level) and config.questGivers ~= false
+    if shown and GetTime() - shownAt >= DELAY then ensure(key, MAP_AGE) end
+    if not shown and floorUsed == 0 then return end
+
+    -- Drawn again only when something it is drawn from changes.
+    local answer, size, d = shown and answers[key], db.mapSize, floorDrawn
+    if answer == d.answer and width == d.width and height == d.height and scale == d.scale
+        and size == d.size and icons == d.icons and config.trivialQuests == d.trivial
+        and config.repeatableQuests == d.repeatable then
+        return
+    end
+    d.answer, d.width, d.height, d.scale, d.size, d.icons, d.trivial, d.repeatable =
+        answer, width, height, scale, size, icons, config.trivialQuests, config.repeatableQuests
+
+    local items = {}
+    if answer then
+        for _, giver in ipairs(answer.givers) do
             local list = {}
             for _, quest in ipairs(giver.quests) do
                 if (config.trivialQuests == true or floor(quest.flags / TRIVIAL) % 2 == 0)
@@ -697,7 +742,6 @@ local function drawFloor()
         end
     end
 
-    local size = db.mapSize
     ns.Spread(items, size, width, height)
     for index, item in ipairs(items) do
         local pin = floorPins[index]
@@ -789,15 +833,17 @@ end
 function ns.Redraw()
     ns.RedrawPaths()
     miniStale = true
+    icons = icons + 1
     ns.RefreshWorldIcons()
 end
 
 -- Also reads answers another add-on asked for: they're the same list.
 local function receive(message)
+    ns.WatchServer(message)
     local command, id, rest = message:match("^(%u+):([^:]*):?(.*)$")
     if command == "AR" then
         local area = tonumber(rest:match("^(%d+)"))
-        if area then incoming[id] = { area = area, givers = {}, byIndex = {} } end
+        if area then incoming[id] = { area = area, givers = {}, byIndex = {}, time = GetTime() } end
     elseif command == "AD" then
         local answer = incoming[id]
         if not answer then return end
@@ -825,7 +871,10 @@ local function receive(message)
         if not answer then return end
         incoming[id] = nil
         asked[answer.area] = nil
-        answers[answer.area] = { time = GetTime(), givers = answer.givers }
+        -- One asked for before the quests last changed is shown, but asked for again.
+        local stale = (sent[id] or answer.time) <= invalidated
+        sent[id] = nil
+        answers[answer.area] = { time = stale and -MINIMAP_AGE or GetTime(), givers = answer.givers }
         if answer.area == shownArea and world.frame:IsVisible() then drawWorld() end
         if answer.area == homeArea then miniStale = true end
         ns.RefreshWorldIcons()
@@ -838,6 +887,7 @@ end
 -- Quests changed: what was answered no longer holds. Wait for the server to catch up.
 local function invalidate()
     for _, answer in pairs(answers) do answer.time = -MINIMAP_AGE end
+    invalidated = GetTime()
     holdUntil = GetTime() + 1
     ns.InvalidateDrops()
 end
@@ -845,7 +895,7 @@ end
 -- Frames -------------------------------------------------------------------------------------
 
 local function mapChanged()
-    local area = GetCurrentMapAreaID() - 1
+    local area = ns.MapKey()
     if area == shownArea then return end
     shownArea, shownAt = area, GetTime()
     drawWorld()
@@ -856,7 +906,7 @@ world.frame:SetScript("OnUpdate", function(_, delta)
     worldElapsed = worldElapsed + delta
     if worldElapsed < STEP or not shownArea then return end
     worldElapsed = 0
-    if db.enabled and DATA[shownArea] and GetTime() - shownAt >= DELAY then ensure(shownArea, MAP_AGE) end
+    if db.enabled and DATA[ns.ParentOf(shownArea) or shownArea] and GetTime() - shownAt >= DELAY then ensure(shownArea, MAP_AGE) end
     local frame = world.frame
     if world.itemCount > 0 and (frame:GetEffectiveScale() ~= drawnScale or frame:GetWidth() ~= drawnWidth
         or frame:GetHeight() ~= drawnHeight) then
@@ -890,14 +940,22 @@ local function updateMini(_, delta)
     local paths = db.enabled and db.minimap
     local spots = (ns.char.rares and ns.char.rareMinimap) or (ns.char.treasures and ns.char.treasureMinimap)
         or db.objectiveMarkers
-    if IsInInstance() or not (paths or db.pins or ns.char.serviceMinimap or spots) then
+    local inside = IsInInstance()
+    if rehome and not WorldMapFrame:IsShown() then setHome() end
+    -- Of the instances, the dungeons have maps; battlegrounds and arenas show nothing.
+    if (inside and not (homeArea and ns.IsDungeon(homeArea)))
+        or not (paths or db.pins or ns.char.serviceMinimap or spots) then
         clearMini()
         hidePins(1)
         hideServices(1)
         hideSpots()
         return
     end
-    if rehome and not WorldMapFrame:IsShown() then setHome() end
+    -- No event tells of a stair taken to another floor of a dungeon.
+    if inside and ns.HasFloors(homeArea) and not WorldMapFrame:IsShown() and GetTime() >= nextFloor then
+        nextFloor = GetTime() + FLOOR_CHECK
+        setHome()
+    end
     if db.pins or DATA[homeArea] then ensure(homeArea, MINIMAP_AGE) end
     drawPins()
     drawServices()
@@ -948,6 +1006,7 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, _, sender)
         ns.BuildOptions()
     elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
         rehome = true
+        lastPlace.x = nil
         updateIndoors()
     elseif event == "MINIMAP_UPDATE_ZOOM" then
         updateIndoors()
