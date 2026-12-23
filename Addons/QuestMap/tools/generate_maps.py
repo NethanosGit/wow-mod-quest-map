@@ -22,6 +22,12 @@ FIRST_CAVE = 1000                # ... and its caves' WorldMapArea ids
 TERRAIN = -1                     # WorldMapArea.DefaultDungeonFloor: the first map is the terrain
 # The zones of the caves whose map names no parent: the Scarlet Monastery's and the Deadmines' entrances.
 CAVE_ZONES = {1013: 85, 1017: 40}
+# Building parts the client's table leaves out, as map -> (part, DungeonMap id): the platform over the
+# Oculus, whose place the client shows on the Band of Alignment.
+EXTRA_PARTS = {578: (24752, 46)}
+# Bosses whose spawn point isn't where they are met, as entry -> map, x, y, z: Nightbane flies about
+# outside of Karazhan and lands on the Master's Terrace.
+BOSS_PLACES = {17225: (532, -11142.712, -1891.193, 92.250)}
 CENTER, GRID = 32, 1600 / 3      # yards of a terrain grid, 16 chunks a side
 
 
@@ -148,6 +154,9 @@ def main():
         for row in chunks:  # in the client's order, which decides between floors
             if row[3] in {level[0] for level in levels}:
                 cpp_floor_groups.append(f"{{ {map_id}, {row[2]}, {row[3]}, {as_float(row[4]):.1f}f }},")
+        if map_id in EXTRA_PARTS:
+            part, floor_id = EXTRA_PARTS[map_id]
+            cpp_floor_groups.append(f"{{ {map_id}, {part}, {floor_id}, -10000.0f }},")
         for row in transforms:
             if row[1] == map_id and row[9] in {level[0] for level in levels}:
                 cpp_floor_regions.append(f"{{ {map_id}, {row[9]}, {cpp_box(map(as_float, row[2:6]))} }},")
@@ -196,6 +205,7 @@ def main():
         "        struct Floor { uint32 dungeonMap; uint32 id; uint32 floor; float left, right, top, bottom; };",
         "        struct FloorGroup { uint32 map; int32 group; uint32 dungeonMap; float minHeight; };",
         "        struct FloorRegion { uint32 map; uint32 dungeonMap; float minX, minY, maxX, maxY; };",
+        "        struct BossPlace { uint32 entry; uint32 map; float x, y, z; };",
         "",
         *table("Starting zones and hidden zones: map id, the zone they are in to the server", "Zone", "ZONES", cpp_zones),
         *table("The areas a starting zone's map covers; a zone without any covers its whole zone", "ZoneArea",
@@ -208,7 +218,9 @@ def main():
         *table("The building parts each floor shows, from a height up (DungeonMapChunk.dbc)", "FloorGroup",
                "FLOOR_GROUPS", cpp_floor_groups),
         *table("The floor of what is in none of those, by place (WorldMapTransforms.dbc)", "FloorRegion",
-               "FLOOR_REGIONS", cpp_floor_regions)[:-1],
+               "FLOOR_REGIONS", cpp_floor_regions),
+        *table("Where bosses are met that spawn somewhere else", "BossPlace", "BOSS_PLACES",
+               [f"{{ {entry}, {place[0]}, {place[1]}f, {place[2]}f, {place[3]}f }}," for entry, place in BOSS_PLACES.items()])[:-1],
         "    }",
         "}",
         "",

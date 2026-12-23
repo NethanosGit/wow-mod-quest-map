@@ -22,6 +22,7 @@ namespace QuestMap
         struct Floor { uint32 dungeonMap; uint32 id; uint32 floor; float left, right, top, bottom; };
         struct FloorGroup { uint32 map; int32 group; uint32 dungeonMap; float minHeight; };
         struct FloorRegion { uint32 map; uint32 dungeonMap; float minX, minY, maxX, maxY; };
+        struct BossPlace { uint32 entry; uint32 map; float x, y, z; };
 
         // Starting zones and hidden zones: map id, the zone they are in to the server
         constexpr Zone ZONES[] = {
@@ -1221,6 +1222,7 @@ namespace QuestMap
             { 578, 24635, 42, -10000.0f },
             { 578, 24639, 43, -10000.0f },
             { 578, 25366, 46, -10000.0f },
+            { 578, 24752, 46, -10000.0f },
             { 603, 24075, 69, -10000.0f },
             { 603, 24076, 69, -10000.0f },
             { 603, 24077, 69, -10000.0f },
@@ -2851,6 +2853,11 @@ namespace QuestMap
             { 36, 167, -20000.000f, -20000.000f, 20000.000f, 20000.000f },
             { 531, 192, -20000.000f, -20000.000f, 20000.000f, 20000.000f },
             { 369, 741, -20000.000f, -20000.000f, 20000.000f, 20000.000f },
+        };
+
+        // Where bosses are met that spawn somewhere else
+        constexpr BossPlace BOSS_PLACES[] = {
+            { 17225, 532, -11142.712f, -1891.193f, 92.25f },
         };
     }
 }

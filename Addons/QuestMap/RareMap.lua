@@ -283,9 +283,13 @@ local function draw(area, scale)
     local width, height = WorldMapButton:GetWidth() * scale, WorldMapButton:GetHeight() * scale
     local size = ns.db.mapSize * SCALE
     local reach = size * MERGE
-    local answer = answers[area]
+    local answer, spawns = answers[area], {}
     if ns.char.rares and answer then
+        -- One that is a dungeon's boss too has that skull (BossMap.lua).
         for _, spawn in ipairs(answer.spawns) do
+            if not ns.HasBossSkull(area, spawn[1]) then spawns[#spawns + 1] = spawn end
+        end
+        for _, spawn in ipairs(spawns) do
             local px, py = spawn[2] / 10000 * width, spawn[3] / 10000 * height
             local home
             for _, item in ipairs(items) do

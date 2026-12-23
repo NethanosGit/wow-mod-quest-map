@@ -34,7 +34,8 @@
  *   B:<req>:<map area>       -> BR:<req>:<map area>:<bosses>, any number of BD rows, BE:<req>
  *       N,<entry>,... and <entry>,<x>,<y>      the bosses on a dungeon's map, as for R: those still
  *                                              alive in the player's own instance, or from outside
- *                                              of it all of them. Bosses a script brings out have
+ *                                              of it all of them; <elite> 1 is a boss that is a
+ *                                              rare of either kind. Bosses a script brings out have
  *                                              no place of their own and are left out
  *   O:<req>:<quest>,<quest>,...
  *                            -> OR:<req>:<count>, any number of OD rows, OE:<req>
@@ -765,6 +766,12 @@ namespace QuestMap
             }
         }
 
+        // Whether a place is within a map's corners.
+        bool Contains(MapArea const& area, float x, float y)
+        {
+            return y <= area.left && y >= area.right && x <= area.top && x >= area.bottom;
+        }
+
         // The part of a building a spawn stands in, by the ids of WMOAreaTable.dbc.
         bool FindBuilding(Giver const& giver, int32& root, int32& set, int32& group)
         {
@@ -807,15 +814,22 @@ namespace QuestMap
                     if (region.map == giver.map && giver.worldX >= region.minX && giver.worldX <= region.maxX
                         && giver.worldY >= region.minY && giver.worldY <= region.maxY)
                         dungeonMap = region.dungeonMap;
+            // In none of those parts, a region's floor may not reach the place: then it is on the one
+            // floor that does, if there is just one, as the Lich King is.
+            auto idOf = [](Maps::Floor const& floor) { return floor.id * FLOOR_AREA_FACTOR + floor.floor; };
+            std::unordered_set<uint32> around;
+            for (uint32 id : sDungeons[giver.map])
+                if (id >= FLOOR_AREA_FACTOR && Contains(sAreas[id], giver.worldX, giver.worldY))
+                    around.insert(id);
             if (dungeonMap)
                 for (Maps::Floor const& floor : Maps::FLOORS)
-                    if (floor.dungeonMap == dungeonMap)
-                        return floor.id * FLOOR_AREA_FACTOR + floor.floor;
+                    if (floor.dungeonMap == dungeonMap && around.count(idOf(floor)))
+                        return idOf(floor);
 
             for (Maps::Dungeon const& dungeon : Maps::DUNGEONS)
                 if (dungeon.map == giver.map && dungeon.terrain)
                     return dungeon.id;
-            return 0;
+            return around.size() == 1 ? *around.begin() : 0;
         }
 
         // Adds a quest giver's pin to a map, unless it has one there or enough of them.
@@ -1218,14 +1232,21 @@ namespace QuestMap
                         place(data, entries, false, savedCreatures, creatureEvents, "creature", 0, &MapArea::rares);
                 }
 
-                // The bosses, by the core's list of dungeon encounters. The few that are rares as
-                // well are listed as those alone.
+                // The bosses, by the core's list of dungeon encounters. A few are rares as well.
                 CreatureTemplate const* creature = sDungeons.count(data.mapid) ? sObjectMgr->GetCreatureTemplate(data.id) : nullptr;
-                if (creature && creature->HasFlagsExtra(CREATURE_FLAG_EXTRA_DUNGEON_BOSS) && creature->rank != RANK_RARE_ELITE
-                    && creature->rank != RANK_RARE && !several.count({ data.mapid, data.id }))
+                if (creature && creature->HasFlagsExtra(CREATURE_FLAG_EXTRA_DUNGEON_BOSS)
+                    && !several.count({ data.mapid, data.id }))
                 {
                     entries.assign(1, { data.id, data.ScriptId ? data.ScriptId : creature->ScriptID });
-                    place(data, entries, false, savedCreatures, creatureEvents, "creature", 0, &MapArea::bosses);
+                    SpawnData met = data;
+                    for (Maps::BossPlace const& boss : Maps::BOSS_PLACES)
+                        if (boss.entry == data.id && boss.map == data.mapid)
+                        {
+                            met.posX = boss.x;
+                            met.posY = boss.y;
+                            met.posZ = boss.z;
+                        }
+                    place(met, entries, false, savedCreatures, creatureEvents, "creature", 0, &MapArea::bosses);
                 }
             }
 
@@ -1711,14 +1732,14 @@ namespace QuestMap
             return false;
         }
 
-        // The N row of a dungeon's rare or boss.
-        std::string DescribeCreature(Player* player, CreatureTemplate const* creature, std::size_t budget)
+        // The N row of a dungeon's rare (flag = a rare elite) or boss (flag = a rare of either kind).
+        std::string DescribeCreature(Player* player, CreatureTemplate const* creature, bool flag, std::size_t budget)
         {
             std::string name = creature->Name;
             if (CreatureLocale const* names = sObjectMgr->GetCreatureLocale(creature->Entry))
                 ObjectMgr::GetLocaleString(names->Name, player->GetSession()->GetSessionDbLocaleIndex(), name);
             return Fit(Acore::StringFormat("N,{},{},{},{},{},", creature->Entry, uint32(creature->minlevel),
-                uint32(creature->maxlevel), creature->rank == RANK_RARE_ELITE ? 1 : 0, uint32(creature->type)), name, budget);
+                uint32(creature->maxlevel), flag ? 1 : 0, uint32(creature->type)), name, budget);
         }
 
         // The rare creatures that are alive on a map right now, at the spawn point each is up at.
@@ -1757,7 +1778,7 @@ namespace QuestMap
                         uint32 entry = rare.place.entry;
                         CreatureTemplate const* creature = map->Instanceable() ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
                         if (creature && named.insert(entry).second)
-                            rows.push_back(DescribeCreature(player, creature, budget));
+                            rows.push_back(DescribeCreature(player, creature, creature->rank == RANK_RARE_ELITE, budget));
                         std::string row = Acore::StringFormat("{},{},{}", entry, rare.place.x, rare.place.y);
                         if (listed.insert(row).second)
                         {
@@ -1813,7 +1834,8 @@ namespace QuestMap
                         // A spawn for each difficulty is one boss still.
                         if (!named.insert(entry).second)
                             continue;
-                        rows.push_back(DescribeCreature(player, creature, budget));
+                        rows.push_back(DescribeCreature(player, creature,
+                            creature->rank == RANK_RARE || creature->rank == RANK_RARE_ELITE, budget));
                         rows.push_back(Acore::StringFormat("{},{},{}", entry, boss.place.x, boss.place.y));
                         ++count;
                     }

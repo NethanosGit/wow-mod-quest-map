@@ -32,6 +32,13 @@ local elapsedSince = 0
 function ns.SetBossesShown(shown)
     ns.char.bosses = shown
     dirty = true
+    ns.RefreshRares()
+end
+
+-- Whether a creature has a boss's skull on a map, and so needs none as a rare.
+function ns.HasBossSkull(key, entry)
+    local answer = ns.char.bosses and answers[key]
+    return answer and answer.entries[entry]
 end
 
 -- Its line in DragonUI's filter menu, on a dungeon's map only.
@@ -78,15 +85,16 @@ local function receive(message)
     local command, id, rest = message:match("^(%u+):([^:]*):?(.*)$")
     if command == "BR" then
         local key = tonumber(rest:match("^(%d+)"))
-        if key then incoming[id] = { key = key, rows = {}, names = {}, list = {} } end
+        if key then incoming[id] = { key = key, rows = {}, names = {}, list = {}, entries = {} } end
     elseif command == "BD" then
         local answer = incoming[id]
         if not answer then return end
         for row in rest:gmatch("[^;]+") do
             answer.rows[#answer.rows + 1] = row
-            local entry, low, high, name = row:match("^N,(%d+),(%d+),(%d+),%d,%d+,(.*)$")
+            local entry, low, high, rare, name = row:match("^N,(%d+),(%d+),(%d+),(%d),%d+,(.*)$")
             if entry then
-                answer.names[entry] = { name = unescape(name), low = low, high = high }
+                answer.names[entry] = { entry = tonumber(entry), name = unescape(name), low = low, high = high,
+                    rare = rare == "1" }
             else
                 local x, y
                 entry, x, y = row:match("^(%d+),(%d+),(%d+)$")
@@ -94,6 +102,7 @@ local function receive(message)
                 if boss then
                     boss.x, boss.y = tonumber(x), tonumber(y)
                     answer.list[#answer.list + 1] = boss
+                    answer.entries[boss.entry] = true
                 end
             end
         end
@@ -107,8 +116,10 @@ local function receive(message)
             old.time = GetTime()
             return
         end
-        answers[answer.key] = { time = GetTime(), signature = signature, list = answer.list }
+        answers[answer.key] = { time = GetTime(), signature = signature, list = answer.list,
+            entries = answer.entries }
         dirty = true
+        ns.RefreshRares()
     elseif command == "ERR" and id:match("^boss") then
         if rest == "busy" then
             wipe(asked)
@@ -134,7 +145,8 @@ local function pinEnter(self)
     for _, boss in ipairs(self.bosses) do
         tip:AddLine(boss.name, 1, 0.82, 0)
         tip:AddLine("Level " .. (boss.low == boss.high and boss.low or boss.low .. "-" .. boss.high), 1, 1, 1)
-        tip:AddLine("Boss", 0.8, 0.8, 0.8)
+        tip:AddLine(boss.rare and "Rare Boss" or "Boss", 0.8, 0.8, 0.8)
+        if boss.rare then ns.AddRareQuestLines(tip, boss.entry, drawn.key) end
     end
     tip:Show()
 end
