@@ -35,9 +35,13 @@ shows, and the server answers with the ones whose quests you can take right now.
 > It adds a Windows build fix, quest kind flags, Dalaran quest givers and the
 > [QuestMap addon](#questmap-addon). See [Changes in this fork](#changes-in-this-fork).
 
-The original author's map addon is [their DragonUI fork](https://github.com/buildthehomelab/wow-addon-DragonUI): its
-world map draws the pins, lists the quests in the pin's tooltip and has "Show Quest Givers" and
-"Show Trivial Quests" in its filter menu. Without this module DragonUI simply shows no quest givers.
+The map addon to use with it is
+[EvilTactician's DragonUI fork](https://github.com/EvilTactician/wow-addon-DragonUI): its world map
+draws the pins, lists the quests in the pin's tooltip, holds the filter menu for everything below, and
+opens a dungeon's map when you click its entrance (3.2.40 and later). It builds on
+[buildthehomelab's edition](https://github.com/buildthehomelab/wow-addon-DragonUI), which this module
+was written for and which lacks some of that, such as handing the quest tracker's TomTom waypoints to
+QuestMap. Without this module DragonUI simply shows no quest givers.
 
 ## Install
 
@@ -109,7 +113,8 @@ What it does:
 - All of the above on the map patch's starting zone maps. Its caves and the dungeons show quest
   givers, rares and treasure chests, on the world map and the minimap; in a dungeon the last two only
   while you are inside. Patrol paths, quest item drops and moving targets aren't covered in dungeons.
-- With TomTom and DragonUI's objective tracker: setting a quest's TomTom waypoint from the tracker
+- With TomTom and the objective tracker of
+  [EvilTactician's DragonUI fork](https://github.com/EvilTactician/wow-addon-DragonUI): setting a quest's TomTom waypoint from the tracker
   hands it to QuestMap, which moves it onto the quest's moving target and keeps it there (checked
   every 4 seconds; moved once the target has gone 15 yards), until you arrive, remove it or finish
   the objective. On another continent the waypoint waits where it is. Quests without a moving target keep the tracker's waypoint. Other add-ons can do
@@ -118,7 +123,8 @@ What it does:
 - With DragonUI (optional dependency): restyles the world map's quest giver and turn-in pins, draws
   the quest givers of Dalaran and dungeon floors, and adds service icons (trainers, vendors, mailboxes and more) with
   toggles in the map filter menu. The quest giver pins need a DragonUI version that shows this
-  module's quest givers.
+  module's quest givers; [EvilTactician's fork](https://github.com/EvilTactician/wow-addon-DragonUI) is
+  the one this addon is developed with.
 - Settings: `/qm` or Interface > AddOns > QuestMap. Icon sizes and line width are on the first page;
   everything about quests is under **Quests**.
 
