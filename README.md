@@ -23,6 +23,11 @@ shows, and the server answers with the ones whose quests you can take right now.
   take, so that it can show where their items drop.
 - **Treasure chests.** The module tells the addon which treasure chests are up right now on a zone
   map, near a player or not: picked by their spawn pool and not looted and waiting to respawn.
+- **Starting zones, caves and dungeons.** The maps of Trimitor's
+  [WDM patch](https://github.com/Trimitor/WDM-patch), which Project Reforged includes, are answered
+  for as well: a starting zone's map lists what is in that zone alone, a cave's what is really inside
+  it, and a dungeon's floor what is on that floor. The client's own Wrath dungeon maps need no patch.
+  A dungeon's rares and chests are those of the instance you are in.
 - **Repeatable and trivial quests** are flagged, so the addon can draw a blue "!" or hide the grey
   low-level ones (`Quests.LowLevelHideDiff`).
 
@@ -30,9 +35,13 @@ shows, and the server answers with the ones whose quests you can take right now.
 > It adds a Windows build fix, quest kind flags, Dalaran quest givers and the
 > [QuestMap addon](#questmap-addon). See [Changes in this fork](#changes-in-this-fork).
 
-The original author's map addon is [their DragonUI fork](https://github.com/buildthehomelab/wow-addon-DragonUI): its
-world map draws the pins, lists the quests in the pin's tooltip and has "Show Quest Givers" and
-"Show Trivial Quests" in its filter menu. Without this module DragonUI simply shows no quest givers.
+The map addon to use with it is
+[EvilTactician's DragonUI fork](https://github.com/EvilTactician/wow-addon-DragonUI): its world map
+draws the pins, lists the quests in the pin's tooltip, holds the filter menu for everything below, and
+opens a dungeon's map when you click its entrance (3.2.40 and later). It builds on
+[buildthehomelab's edition](https://github.com/buildthehomelab/wow-addon-DragonUI), which this module
+was written for and which lacks some of that, such as handing the quest tracker's TomTom waypoints to
+QuestMap. Without this module DragonUI simply shows no quest givers.
 
 ## Install
 
@@ -77,6 +86,14 @@ What it does:
   marks the spawn point each rare that is alive is up at, as the server says (a killed one has no
   skull until it respawns), and hovering it draws the patrol path in red. The tooltip gives its name, level and
   creature type. The skulls are on the minimap too (a setting of its own). Needs the module's `R` request.
+  Most dungeon rares are only there in some runs: one that isn't in yours has no skull.
+- Dungeon bosses on the world map: a gold skull at each one, with its name and level when hovered.
+  Inside the dungeon a dead boss has no skull; from outside all are shown. **Show Dungeon Bosses** in
+  DragonUI's map filter menu, listed while a dungeon's map is open, or a setting under QuestMap > Rares
+  turns them off. A boss only a script brings out (Ragnaros, Attumen, Grubbis) has its skull where it
+  appears, until its encounter is done; the Icecrown Gunship Battle's is where your side boards. The
+  Black Morass's three come out of portals here and there and aren't shown. A boss
+  that is a rare as well has the gold skull alone, and its rare's skull with this off. Needs the module's `B` request.
 - Treasure chests that are up now on the world map. Chests close together share one icon in the
   middle of them, with a gold outline around them while it is hovered (or always, in the settings).
   The tooltip names them and what opens the locked ones. Characters other than rogues aren't shown
@@ -95,16 +112,21 @@ What it does:
   dead and respawning (a faded star). Where the rare map shows a creature's skull (and its patrol
   path), it gets no star there; the waypoint still follows it. Instances are left out. Needs the
   module's `O` request.
-- With TomTom and DragonUI's objective tracker: setting a quest's TomTom waypoint from the tracker
+- All of the above on the map patch's starting zone maps. Its caves and the dungeons show quest
+  givers, rares and treasure chests, on the world map and the minimap; in a dungeon the last two only
+  while you are inside. Patrol paths, quest item drops and moving targets aren't covered in dungeons.
+- With TomTom and the objective tracker of
+  [EvilTactician's DragonUI fork](https://github.com/EvilTactician/wow-addon-DragonUI): setting a quest's TomTom waypoint from the tracker
   hands it to QuestMap, which moves it onto the quest's moving target and keeps it there (checked
   every 4 seconds; moved once the target has gone 15 yards), until you arrive, remove it or finish
-  the objective. Quests without a moving target keep the tracker's waypoint. Other add-ons can do
+  the objective. On another continent the waypoint waits where it is. Quests without a moving target keep the tracker's waypoint. Other add-ons can do
   the same with `QuestMapAPI.FollowQuest(questID, uid)`. Both are in the QuestMap > Quests
   settings. `/qm targets` lists the targets the server last sent.
 - With DragonUI (optional dependency): restyles the world map's quest giver and turn-in pins, draws
-  Dalaran's quest givers, and adds service icons (trainers, vendors, mailboxes and more) with
+  the quest givers of Dalaran and dungeon floors, and adds service icons (trainers, vendors, mailboxes and more) with
   toggles in the map filter menu. The quest giver pins need a DragonUI version that shows this
-  module's quest givers.
+  module's quest givers; [EvilTactician's fork](https://github.com/EvilTactician/wow-addon-DragonUI) is
+  the one this addon is developed with.
 - Settings: `/qm` or Interface > AddOns > QuestMap. Icon sizes and line width are on the first page;
   everything about quests is under **Quests**.
 
@@ -122,7 +144,14 @@ python generate_rares.py     # rare spawn points and their paths
 python generate_drops.py     # where items that start quests drop
 ```
 
-The scripts only read the database. Their defaults are a local Windows install: use `--help` to see
+`Maps.lua` and the module's `src/QuestMapMaps.h` hold the map patch's maps and don't depend on the
+database. A new version of the patch with other maps needs both rebuilt, and the server with them:
+
+```bash
+python generate_maps.py --patch <a clone of WDM-patch> --maps <the server's maps folder>
+```
+
+The other scripts only read the database. Their defaults are a local Windows install: use `--help` to see
 the options for the `mysql` client path, the database login and the DBC folder.
 
 `make_class_icons.py` (needs Pillow) cuts the class icons from a JiberishIcons class sheet.
@@ -139,6 +168,8 @@ and is not covered by this repository's MIT license:
 - Vendor item lists from Questie.
 - Rare skull icons from AzeriteUI.
 - Treasure chest icon from Questie-335.
+- Starting zone, cave and dungeon map data (`Maps.lua`, `src/QuestMapMaps.h`) from Trimitor's
+  [WDM patch](https://github.com/Trimitor/WDM-patch).
 - Service icons based on World of Warcraft artwork, (c) Blizzard Entertainment.
 
 ## Changes in this fork
@@ -155,9 +186,10 @@ Based on upstream commit `3e37483`.
 | Quests started by looted items on the addon's world map, with the `I` request that lists the ones you can take. | `src/QuestMap.cpp`, `Addons/QuestMap` |
 | Treasure chests that are up now on the addon's world map, with the `T` request that lists them. | `src/QuestMap.cpp`, `Addons/QuestMap` |
 | Quest targets that move, on the addon's maps and followed by a TomTom waypoint, with the `O` request that says where they are now. | `src/QuestMap.cpp`, `Addons/QuestMap` |
+| Markers on the starting zone, cave and dungeon maps of Trimitor's WDM patch (Project Reforged). | `src/QuestMapMaps.h`, `src/QuestMap.cpp`, `Addons/QuestMap` |
 
-Flags 1 and 2 and the protocol version (1) are unchanged, so clients made for the original module
-keep working.
+Flags 1 and 2 and the `A` request are unchanged. The protocol version is now 2, as `I` and `R` changed
+shape: a client that checks for version 1 exactly has to accept 2 as well.
 
 ## Config
 
@@ -193,6 +225,12 @@ TG:0                                        unasked: a treasure chest near you i
                                             players who have sent a T request)
 R:<req>:<map area>       -> RR:<req>:<map area>:<count>, RD:<req>:<rows>..., RE:<req>
     <entry>,<x>,<y>                         a rare that is alive now, at the spawn point it is up at
+    N,<entry>,<level>,<max level>,<elite>,<type>,<name>
+                                            in a dungeon, before the first of each: what it is
+B:<req>:<map area>       -> BR:<req>:<map area>:<count>, BD:<req>:<rows>..., BE:<req>
+    N,... and <entry>,<x>,<y>               a dungeon's bosses, in rows as for R: those still ahead in
+                                            the instance you are in, or from outside of it all of them.
+                                            <elite> 1 is a boss that is a rare as well
 O:<req>:<quest>,<quest>,...
                          -> OR:<req>:<count>, OD:<req>:<rows>..., OE:<req>
     <quest>,<objective>,<entry>,<map area>,<x>,<y>,<state>,<name>
@@ -215,8 +253,10 @@ objective is covered only when every creature that counts for it is. Credit from
 another creature (`KillCredit1/2`) and items in `creature_loot_template` (not from references)
 count. A spawn's zone that isn't saved is worked out the first time it is asked for.
 
-Dalaran has a map for each floor: ask for `504001` (the city) or `504002` (the Underbelly), the
-area id * 1000 + `GetCurrentMapDungeonLevel()`. DragonUI doesn't ask for these.
+Dalaran and most dungeons have a map for each floor: ask for `504001` (the city) or `504002` (the
+Underbelly), the area id * 1000 + the floor. The floor is `GetCurrentMapDungeonLevel()`, less 1 where
+`DungeonUsesTerrainMap()`; a map without floors, or that terrain map, is asked for by its area id
+alone. DragonUI doesn't ask for floors.
 
 `<map area>` is the WorldMapArea.dbc id, `GetCurrentMapAreaID() - 1` on the client. Continent
 and world maps answer with no givers. Each character may ask about 1 map a second (bursts of 8, for each kind of request);

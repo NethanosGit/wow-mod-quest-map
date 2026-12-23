@@ -140,9 +140,9 @@ function ns.SetGroupShown(group, shown)
     end
 end
 
--- The key Places.lua lists a map under.
+-- The key a map is listed under: its area, or area * 1000 + floor for one of its floors.
 function ns.PlaceKey(area, level)
-    return FLOORS[area] and area * 1000 + level or area
+    return level > 0 and area * 1000 + level or area
 end
 
 -- The bounds of a floor, for a map that has them.
@@ -177,13 +177,14 @@ local ENTRANCES = {
     dungeon = { label = "Dungeon", icon = ns.DUNGEON_ICON, merge = true },
     raid = { label = "Raid", icon = ns.RAID_ICON, merge = true },
 }
+local NONE = {}
 local entranceCache = {}             -- map name -> its entrances as { place, category }
 
 -- The entrances on a map, for the minimap, from DragonUI's list and its "Show Dungeon Entrances"
 -- filter. (On the world map DragonUI draws them itself.)
 function ns.Entrances(mapName)
     local map = dragonMap()
-    if not (map and map.Entrances and mapName) or map:Config().entrances == false then return {} end
+    if not (map and map.Entrances and mapName) or map:Config().entrances == false then return NONE end
     local list = entranceCache[mapName]
     if not list then
         list = {}
@@ -386,23 +387,23 @@ function ns.GroupTrainers(items, size)
 end
 
 -- Whether DragonUI has its own pins of a category for the map on screen.
-local function dragonDraws(category, level)
+local function dragonDraws(category, area, level)
     local map = dragonMap()
     if not (category.dragonui and map) then return false end
-    -- Its data covers every zone, but only some floors (keyed Dalaran1 and so on).
-    if level == 0 then return true end
+    -- Its data covers every zone, but only some floors (keyed Dalaran1 and so on) and none of the
+    -- starting zones' own maps.
+    if level == 0 and not ns.ParentOf(area) then return true end
     local points = map[category.data]
-    return points and points[(GetMapInfo() or "") .. level] and true or false
+    return points and points[(GetMapInfo() or "") .. (level > 0 and level or "")] and true or false
 end
 
-local function draw(area, scale)
+local function draw(area, level, scale)
     local items = {}
     local width, height = WorldMapButton:GetWidth() * scale, WorldMapButton:GetHeight() * scale
-    local level = GetCurrentMapDungeonLevel()
     -- A map without floors of its own is only listed for its terrain view.
     if ns.FloorMap(area, level) or level == 0 then
         for _, shown in ipairs(ns.PlacesShown(ns.PlaceKey(area, level))) do
-            if not dragonDraws(shown.category, level) then
+            if not dragonDraws(shown.category, area, level) then
                 local place = shown.place
                 items[#items + 1] = { px = place[2] / 10000 * width, py = place[3] / 10000 * height,
                     place = place, category = shown.category }
@@ -431,13 +432,13 @@ end
 local function update()
     local map = dragonMap()
     local scale = map and map.canvasScale or 1
-    local area = (GetCurrentMapAreaID() or 0) - 1
-    local level, size, width = GetCurrentMapDungeonLevel(), ns.db.mapSize, WorldMapButton:GetWidth()
+    local _, area, level = ns.MapKey()
+    local size, width = ns.db.mapSize, WorldMapButton:GetWidth()
     if dirty or area ~= drawn.area or level ~= drawn.level or size ~= drawn.size or scale ~= drawn.scale
         or width ~= drawn.width then
         dirty = false
         drawn.area, drawn.level, drawn.size, drawn.scale, drawn.width = area, level, size, scale, width
-        draw(area, scale)
+        draw(area, level, scale)
     end
     restyleDragonPins()
 end
@@ -477,6 +478,7 @@ local function filterEntries(own)
     entries[#entries + 1] = ns.DropsMenuEntry()
     entries[#entries + 1] = ns.RaresMenuEntry()
     entries[#entries + 1] = ns.TreasuresMenuEntry()
+    entries[#entries + 1] = ns.BossesMenuEntry()
     entries[#entries + 1] = { isDivider = true }
     entries[#entries + 1] = { text = "Map Icons", isTitle = true }
     for _, group in ipairs(ns.GROUPS) do

@@ -26,7 +26,7 @@ local STEP = 0.05                    -- seconds between checks of what the map s
 local MATCH = 25                     -- a spawn point of Rares.lua this close, in 1/10000 of the map,
                                      -- is the one the server names
 
-local floor, band = math.floor, bit.band
+local floor = math.floor
 
 local layer = ns.NewLayer(WorldMapButton)
 local pool, used = {}, 0
@@ -69,6 +69,10 @@ end
 local version = 0
 function ns.RareVersion() return version end
 
+local function unescape(text)
+    return (text:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end))
+end
+
 -- The spawn points rares are up at on the area, as { entry, x, y, path, ... } rows, or nil.
 function ns.RareSpawns(area)
     local answer = answers[area]
@@ -91,9 +95,15 @@ local function spawnRow(area, entry, x, y)
     return best or { entry, x, y }
 end
 
+-- Whether an area can have rares: Rares.lua lists some, or it is a dungeon or cave, which only the
+-- server knows about.
+local function hasRares(area)
+    return DATA[area] or ns.IsDungeon(area) or (QuestMapSubMaps or {})[area]
+end
+
 local function ensure(area, maxAge)
     local now, answer = GetTime(), answers[area]
-    if now < holdUntil or (answer and now - answer.time < maxAge) or (asked[area] and now < asked[area]) then
+    if ns.ServerOff() or now < holdUntil or (answer and now - answer.time < maxAge) or (asked[area] and now < asked[area]) then
         return
     end
     -- An answer that never came in is given up.
@@ -109,7 +119,7 @@ end
 local function expire(age)
     local limit = GetTime() - age
     for _, answer in pairs(answers) do
-        if answer.time < limit then answer.time = -MAP_AGE end
+        if answer.time <= limit then answer.time = -MAP_AGE end
     end
 end
 
@@ -126,6 +136,13 @@ local function receive(message)
             if entry then
                 answer.list[#answer.list + 1] = row
                 answer.rows[#answer.rows + 1] = { tonumber(entry), tonumber(x), tonumber(y) }
+            else
+                -- A dungeon's rare, which Rares.lua doesn't describe.
+                local low, high, elite, kind, name
+                entry, low, high, elite, kind, name = row:match("^N,(%d+),(%d+),(%d+),(%d),(%d+),(.*)$")
+                if entry then
+                    INFO[tonumber(entry)] = { unescape(name), tonumber(low), tonumber(high), elite == "1", tonumber(kind) }
+                end
             end
         end
     elseif command == "RE" then
@@ -160,7 +177,7 @@ local function prepare(route, w, h, width)
     cache = { w = w, h = h, width = width }
     for part in route:gmatch("[^;]+") do
         local points = {}
-        for x, y in part:gmatch("(%d+),(%d+)") do
+        for x, y in part:gmatch("(%-?%d+),(%-?%d+)") do
             points[#points + 1], points[#points + 2] = x / 10000 * w, y / 10000 * h
         end
         cache[#cache + 1] = ns.Prepare(points, width)
@@ -266,9 +283,13 @@ local function draw(area, scale)
     local width, height = WorldMapButton:GetWidth() * scale, WorldMapButton:GetHeight() * scale
     local size = ns.db.mapSize * SCALE
     local reach = size * MERGE
-    local answer = answers[area]
-    if ns.char.rares and GetCurrentMapDungeonLevel() == 0 and answer then
+    local answer, spawns = answers[area], {}
+    if ns.char.rares and answer then
+        -- One that is a dungeon's boss too has that skull (BossMap.lua).
         for _, spawn in ipairs(answer.spawns) do
+            if not ns.HasBossSkull(area, spawn[1]) then spawns[#spawns + 1] = spawn end
+        end
+        for _, spawn in ipairs(spawns) do
             local px, py = spawn[2] / 10000 * width, spawn[3] / 10000 * height
             local home
             for _, item in ipairs(items) do
@@ -314,24 +335,24 @@ end
 
 local function update(_, elapsed)
     -- A new map is drawn at once; the rest is checked every STEP.
-    local area, level = (GetCurrentMapAreaID() or 0) - 1, GetCurrentMapDungeonLevel()
+    local area = ns.MapKey()
     elapsedSince = elapsedSince + elapsed
-    if elapsedSince < STEP and not dirty and area == drawn.area and level == drawn.level then return end
+    if elapsedSince < STEP and not dirty and area == drawn.area then return end
     elapsedSince = 0
     local map = DragonUI and DragonUI.WorldMap
     local scale = map and map.canvasScale or 1
     local size = ns.db.mapSize
-    if ns.char.rares and level == 0 and DATA[area] then
+    if ns.char.rares and hasRares(area) then
         if area ~= shownArea then shownArea, shownAt = area, GetTime() end
         if GetTime() - shownAt >= DELAY then ensure(area, MAP_AGE) end
     else
         shownArea = nil
     end
     local width, effective, line = WorldMapButton:GetWidth(), layer.frame:GetEffectiveScale(), ns.db.width
-    if dirty or area ~= drawn.area or level ~= drawn.level or size ~= drawn.size or scale ~= drawn.scale
+    if dirty or area ~= drawn.area or size ~= drawn.size or scale ~= drawn.scale
         or width ~= drawn.width or effective ~= drawn.effective or line ~= drawn.line then
         dirty = false
-        drawn.area, drawn.level, drawn.size, drawn.scale = area, level, size, scale
+        drawn.area, drawn.size, drawn.scale = area, size, scale
         drawn.width, drawn.effective, drawn.line = width, effective, line
         draw(area, scale)
     end
@@ -347,7 +368,7 @@ end
 -- The skulls the minimap shows on an area, or nil. The same table until they change. Asks the
 -- server which rares are alive when the answer at hand is old.
 function ns.RareSpots(area)
-    if not (ns.char.rares and ns.char.rareMinimap and DATA[area]) then return end
+    if not (ns.char.rares and ns.char.rareMinimap and hasRares(area)) then return end
     ensure(area, MINIMAP_AGE)
     if not answers[area] then return end
     local list = spots[area]
@@ -389,7 +410,10 @@ function ns.HookRares()
     frame:SetScript("OnShow", function() expire(OPEN_AGE) end)
     local events = CreateFrame("Frame")
     events:RegisterEvent("CHAT_MSG_ADDON")
-    events:SetScript("OnEvent", function(_, _, prefix, message, _, sender)
-        if prefix == PREFIX and sender == UnitName("player") then receive(message) end
+    events:RegisterEvent("PLAYER_ENTERING_WORLD")
+    events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
+        if event == "PLAYER_ENTERING_WORLD" then
+            expire(0) -- another run of a dungeon has other rares
+        elseif prefix == PREFIX and sender == UnitName("player") then receive(message) end
     end)
 end
