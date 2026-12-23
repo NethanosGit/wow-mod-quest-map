@@ -35,8 +35,8 @@
  *       N,<entry>,... and <entry>,<x>,<y>      the bosses on a dungeon's map, as for R: those still
  *                                              alive in the player's own instance, or from outside
  *                                              of it all of them; <elite> 1 is a boss that is a
- *                                              rare of either kind. Bosses a script brings out have
- *                                              no place of their own and are left out
+ *                                              rare of either kind. Those only a script brings out
+ *                                              (QuestMapMaps.h) stay until their encounter is done
  *   O:<req>:<quest>,<quest>,...
  *                            -> OR:<req>:<count>, any number of OD rows, OE:<req>
  *       <quest>,<objective>,<entry>,<map area>,<x>,<y>,<state>,<name>
@@ -301,6 +301,7 @@ namespace QuestMap
             Giver place; // where it is and who can see it
             ObjectGuid::LowType spawn = 0;
             bool pooled = false; // picked by a spawn pool
+            Maps::ScriptBoss const* script = nullptr; // a boss with no spawn: its script brings it out
         };
 
         // One spawn of a creature a quest objective asks for, or of one that drops an objective's item.
@@ -1080,7 +1081,8 @@ namespace QuestMap
             // (chest = its spawn id) is placed the same way, but every one of its spawns is kept.
             auto place = [&](SpawnData const& data, std::vector<std::pair<uint32, uint32>> const& entries, bool object,
                 std::unordered_map<uint32, Place>& saved, std::unordered_map<uint32, std::vector<int16>> const& events,
-                char const* table, ObjectGuid::LowType chest, std::vector<Rare> MapArea::* creatureList = nullptr)
+                char const* table, ObjectGuid::LowType chest, std::vector<Rare> MapArea::* creatureList = nullptr,
+                Maps::ScriptBoss const* script = nullptr)
             {
                 // The maps to try: those of the spawn's zone and of its map's caves, or its dungeon's.
                 std::vector<uint32> areas;
@@ -1160,7 +1162,7 @@ namespace QuestMap
                         if (creatureList)
                         {
                             (target.*creatureList).push_back({ std::move(giver), data.spawnId,
-                                sPoolMgr->IsPartOfAPool<Creature>(data.spawnId) != 0 });
+                                sPoolMgr->IsPartOfAPool<Creature>(data.spawnId) != 0, script });
                             ++(creatureList == &MapArea::rares ? rares : bosses);
                             continue;
                         }
@@ -1194,6 +1196,7 @@ namespace QuestMap
                 seen |= data.spawnMask;
             }
 
+            std::set<std::pair<uint32, uint32>> placedBosses; // by map and entry
             std::vector<std::pair<uint32, uint32>> entries;
             for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
             {
@@ -1247,7 +1250,27 @@ namespace QuestMap
                             met.posZ = boss.z;
                         }
                     place(met, entries, false, savedCreatures, creatureEvents, "creature", 0, &MapArea::bosses);
+                    placedBosses.insert({ data.mapid, data.id });
                 }
+            }
+
+            // Those only a script brings out, unless this world has them spawned.
+            for (Maps::ScriptBoss const& boss : Maps::SCRIPT_BOSSES)
+            {
+                if (placedBosses.count({ boss.map, boss.entry }) || placedBosses.count({ boss.map, boss.credit })
+                    || !sObjectMgr->GetCreatureTemplate(boss.entry))
+                    continue;
+                CreatureData met;
+                met.spawnId = 0;
+                met.id = boss.entry;
+                met.mapid = boss.map;
+                met.phaseMask = PHASEMASK_ANYWHERE;
+                met.spawnMask = std::numeric_limits<uint8>::max(); // its encounter tells the difficulties
+                met.posX = boss.x;
+                met.posY = boss.y;
+                met.posZ = boss.z;
+                entries.assign(1, { boss.entry, 0 });
+                place(met, entries, false, savedCreatures, creatureEvents, "creature", 0, &MapArea::bosses, &boss);
             }
 
             for (auto const& [spawnId, data] : sObjectMgr->GetAllGOData())
@@ -1717,27 +1740,68 @@ namespace QuestMap
             return !map->Instanceable() && map->GetCreatureRespawnTime(rare.spawn) <= now;
         }
 
+        // A boss's encounter on a map, by the creature or spell it is credited by.
+        DungeonEncounter const* FindEncounter(DungeonEncounterList const* encounters, uint32 credit)
+        {
+            if (encounters)
+                for (DungeonEncounter const* encounter : *encounters)
+                    if (encounter->creditEntry == credit)
+                        return encounter;
+            return nullptr;
+        }
+
+        // The encounters of an instance's difficulty, as Map::UpdateEncounterState() picks them.
+        DungeonEncounterList const* EncountersOf(Map* map)
+        {
+            Difficulty difficulty = map->GetDifficulty();
+            if (map->GetId() == MAP_ICECROWN_CITADEL || map->GetId() == MAP_THE_RUBY_SANCTUM) // no lists for heroic
+                difficulty = Difficulty(difficulty % 2);
+            return sObjectMgr->GetDungeonEncounterList(map->GetId(), difficulty);
+        }
+
         // Whether a boss's encounter is over in an instance, which some bosses outlive.
-        bool IsDefeated(Map* map, uint32 entry)
+        bool IsDefeated(Map* map, uint32 credit)
         {
             InstanceMap* instance = map->ToInstanceMap();
             InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
-            DungeonEncounterList const* encounters = script ? sObjectMgr->GetDungeonEncounterList(map->GetId(), map->GetDifficulty()) : nullptr;
-            if (!encounters)
-                return false;
-            for (DungeonEncounter const* encounter : *encounters)
-                if (encounter->creditType == ENCOUNTER_CREDIT_KILL_CREATURE && encounter->creditEntry == entry
-                    && (script->GetCompletedEncounterMask() & (1 << encounter->dbcEntry->encounterIndex)))
-                    return true;
-            return false;
+            DungeonEncounter const* encounter = script ? FindEncounter(EncountersOf(map), credit) : nullptr;
+            return encounter && (script->GetCompletedEncounterMask() & (1 << encounter->dbcEntry->encounterIndex));
+        }
+
+        // Whether a boss is still to be fought in an instance.
+        bool IsAhead(Map* map, Rare const& boss, time_t now)
+        {
+            if (!boss.script)
+                return IsAlive(map, boss, now) && !IsDefeated(map, boss.place.entry);
+            // Some are only fought in heroic.
+            DungeonEncounterList const* encounters = EncountersOf(map);
+            return (!encounters || FindEncounter(encounters, boss.script->credit)) && !IsDefeated(map, boss.script->credit);
+        }
+
+        // The name of a boss's encounter in the player's language, or nothing.
+        std::string EncounterName(Player* player, Maps::ScriptBoss const& boss)
+        {
+            for (uint8 difficulty = 0; difficulty < MAX_DIFFICULTY; ++difficulty)
+                if (DungeonEncounter const* encounter = FindEncounter(sObjectMgr->GetDungeonEncounterList(boss.map, Difficulty(difficulty)), boss.credit))
+                {
+                    char const* name = encounter->dbcEntry->encounterName[player->GetSession()->GetSessionDbcLocale()];
+                    if (!name || !*name)
+                        name = encounter->dbcEntry->encounterName[sWorld->GetDefaultDbcLocale()];
+                    return name ? name : "";
+                }
+            return "";
         }
 
         // The N row of a dungeon's rare (flag = a rare elite) or boss (flag = a rare of either kind).
-        std::string DescribeCreature(Player* player, CreatureTemplate const* creature, bool flag, std::size_t budget)
+        std::string DescribeCreature(Player* player, CreatureTemplate const* creature, bool flag, std::size_t budget,
+            std::string name = "")
         {
-            std::string name = creature->Name;
-            if (CreatureLocale const* names = sObjectMgr->GetCreatureLocale(creature->Entry))
-                ObjectMgr::GetLocaleString(names->Name, player->GetSession()->GetSessionDbLocaleIndex(), name);
+            if (name.empty())
+            {
+                name = creature->Name;
+                if (CreatureLocale const* names = sObjectMgr->GetCreatureLocale(creature->Entry))
+                    ObjectMgr::GetLocaleString(names->Name, player->GetSession()->GetSessionDbLocaleIndex(), name);
+            }
             return Fit(Acore::StringFormat("N,{},{},{},{},{},", creature->Entry, uint32(creature->minlevel),
                 uint32(creature->maxlevel), flag ? 1 : 0, uint32(creature->type)), name, budget);
         }
@@ -1829,13 +1893,14 @@ namespace QuestMap
                         uint32 entry = boss.place.entry;
                         CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(entry);
                         if (!creature || !Shows(viewer, boss.place) || (map && (!InDifficulty(player, boss.place)
-                            || !IsAlive(map, boss, now) || IsDefeated(map, entry))))
+                            || !IsAhead(map, boss, now))))
                             continue;
                         // A spawn for each difficulty is one boss still.
                         if (!named.insert(entry).second)
                             continue;
                         rows.push_back(DescribeCreature(player, creature,
-                            creature->rank == RANK_RARE || creature->rank == RANK_RARE_ELITE, budget));
+                            creature->rank == RANK_RARE || creature->rank == RANK_RARE_ELITE, budget,
+                            boss.script && boss.script->named ? EncounterName(player, *boss.script) : ""));
                         rows.push_back(Acore::StringFormat("{},{},{}", entry, boss.place.x, boss.place.y));
                         ++count;
                     }

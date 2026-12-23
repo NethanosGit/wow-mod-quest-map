@@ -28,6 +28,85 @@ EXTRA_PARTS = {578: (24752, 46)}
 # Bosses whose spawn point isn't where they are met, as entry -> map, x, y, z: Nightbane flies about
 # outside of Karazhan and lands on the Master's Terrace.
 BOSS_PLACES = {17225: (532, -11142.712, -1891.193, 92.250)}
+# Bosses a script brings out, or whose encounter is credited by a spell: the world database has no
+# spawn the module can go by. Places from the core's scripts and tables, as map, creature shown, credit
+# of its encounter in instance_encounters (a creature or a spell), whether it goes by the encounter's
+# name, x, y, z. Left out, having no one place: the Black Morass's three (at any of four portals), the
+# Icecrown Gunship Battle and the escape from the Lich King in the Halls of Reflection.
+SCRIPT_BOSSES = [
+    (36, 643, 643, False, -289.453, -513.009, 49.679),  # Sneed, in his shredder
+    (43, 3654, 3654, False, 151.27, 252.26, -102.82),  # Mutanus the Devourer
+    (90, 7361, 7361, False, -495.24, -90.808, -149.493),  # Grubbis
+    (109, 8443, 8443, False, -466.86, 272.31, -90.74),  # Avatar of Hakkar
+    (129, 7355, 7355, False, 2487.94, 804.222, 43.107),  # Tuten'kash
+    (209, 7273, 7273, False, 1659.43, 1180.5, 1.05),  # Gahz'rilla
+    (209, 7275, 7275, False, 1886.3, 1199.65, 8.87),  # Shadowpriest Sezz'ziz
+    (209, 7796, 7796, False, 1881.06, 1199.7, 8.87),  # Nekrum Gutchewer
+    (229, 10264, 10264, False, 80.0, -280.0, 93.0),  # Solakar Flamewreath
+    (229, 10268, 10268, False, -167.956, -411.784, 76.231),  # Gizrul the Slavener
+    (229, 10584, 10584, False, -28.57, -395.78, 48.78),  # Urok Doomhowl
+    (230, 10096, 10096, True, 644.3, -175.989, -53.739),  # Ring of Law
+    (289, 10506, 10506, False, 314.867, 90.302, 101.646),  # Kirtonos the Herald
+    (309, 14515, 14515, False, -11561.9, -1627.868, 41.299),  # High Priestess Arlokk
+    (309, 15083, 15083, True, -11887.1, -1889.8, 63.504),  # Edge of Madness
+    (309, 15114, 15114, False, -11688.5, -1723.74, -5.78),  # Gahz'ranka
+    (329, 10439, 10439, False, 4032.2, -3378.06, 119.75),  # Ramstein the Gorger
+    (329, 10813, 10813, False, 3415.84, -3044.54, 136.814),  # Balnazzar, as Dathrohan
+    (409, 11502, 11502, False, 838.308, -831.467, -232.185),  # Ragnaros
+    (409, 12018, 12018, False, 759.542, -1173.43, -118.974),  # Majordomo Executus
+    (469, 11583, 11583, False, -7587.76, -1261.43, 482.21),  # Nefarian, at Lord Victor Nefarius
+    (531, 15517, 15517, False, -9173.09, 2107.33, -65.086),  # Ouro
+    (532, 16152, 16152, False, -11126.3, -1929.11, 49.329),  # Attumen the Huntsman, at Midnight
+    (533, 16063, 59450, True, 2528.79, -2948.58, 245.633),  # The Four Horsemen
+    (534, 17767, 17767, False, 4936.22, -1513.44, 1327.19),  # Rage Winterchill
+    (534, 17808, 17808, False, 4938.75, -1510.62, 1327.08),  # Anetheron
+    (534, 17842, 17842, False, 5526.62, -2449.26, 1468.58),  # Azgalor
+    (534, 17888, 17888, False, 5526.32, -2449.31, 1468.57),  # Kaz'rogal
+    (543, 17537, 17537, False, -1406.5, 1746.5, 81.2),  # Vazruden
+    (548, 21217, 21217, False, 38.457, -417.324, -18.917),  # The Lurker Below
+    (552, 20912, 20912, False, 445.763, -191.639, 44.64),  # Harbinger Skyriss
+    (556, 23035, 23035, False, -87.61, 287.84, 26.5),  # Anzu
+    (557, 22930, 22930, False, -235.563, -13.44, 17.066),  # Yor
+    (560, 17848, 17848, False, 2172.76, 149.54, 87.981),  # Lieutenant Drake
+    (560, 17862, 17862, False, 2058.77, 236.04, 63.92),  # Captain Skarloc
+    (560, 18096, 18096, False, 2640.49, 696.15, 64.31),  # Epoch Hunter
+    (564, 22856, 23420, True, 497.772, 184.166, 94.605),  # Reliquary of Souls
+    (575, 26668, 26668, False, 296.632, -346.075, 90.631),  # Svala Sorrowgrave
+    (580, 24850, 24892, False, 1704.22, 924.758, 53.161),  # Kalecgos
+    (580, 25038, 25038, False, 1477.94, 643.22, 21.21),  # Felmyst, where Madrigosa falls
+    (580, 25315, 25315, False, 1698.45, 628.03, 28.199),  # Kil'jaeden
+    (580, 25741, 25840, False, 1816.25, 625.484, 69.604),  # M'uru
+    (595, 26529, 26529, False, 2351.45, 1197.81, 130.45),  # Meathook
+    (595, 26530, 26530, False, 2351.45, 1197.81, 130.45),  # Salramm the Fleshcrafter
+    (595, 26532, 26532, False, 2451.809, 1112.901, 149.22),  # Chrono-Lord Epoch
+    (595, 26533, 58630, False, 2298.25, 1500.56, 128.37),  # Mal'Ganis
+    (599, 28234, 59046, True, 939.647, 375.489, 207.416),  # Tribunal of Ages
+    (600, 26632, 61863, False, -236.826, -675.405, 131.948),  # The Prophet Tharon'ja
+    (603, 32845, 64899, False, 2000.85, -204.335, 432.758),  # Hodir
+    (603, 32865, 64985, False, 2131.02, -297.65, 438.331),  # Thorim
+    (603, 32867, 65195, True, 1587.18, 121.027, 427.268),  # The Iron Council
+    (603, 32871, 65184, False, 1632.668, -302.766, 417.321),  # Algalon the Observer
+    (603, 32906, 65074, False, 2338.46, -52.326, 425.552),  # Freya
+    (603, 33288, 33288, False, 1980.28, -25.587, 329.397),  # Yogg-Saron
+    (604, 29307, 29573, False, 1672.96, 743.488, 143.338),  # Drakkari Colossus
+    (604, 29932, 29932, False, 1642.712, 934.646, 107.205),  # Eck the Ferocious
+    (608, 31134, 31134, False, 1930.281, 804.408, 52.411),  # Cyanigosa
+    (631, 36789, 72706, False, 4203.65, 2483.89, 364.961),  # Valithria Dreamwalker
+    (631, 36853, 36853, False, 4419.19, 2484.57, 203.385),  # Sindragosa
+    (649, 34460, 68184, True, 526.5, 125.0, 394.55),  # Faction Champions, the middle of where they land
+    (649, 34496, 34496, False, 545.5, 170.0, 395.14),  # Eydis Darkbane
+    (649, 34497, 34496, False, 585.5, 170.0, 395.14),  # Fjola Lightbane
+    (649, 34564, 34564, False, 785.9, 133.42, 142.612),  # Anub'arak
+    (649, 34780, 34780, False, 563.673, 129.571, 393.837),  # Lord Jaraxxus
+    (649, 34797, 34797, True, 563.93, 178.37, 394.49),  # Northrend Beasts
+    (650, 34701, 68572, True, 748.309, 619.488, 411.172),  # Grand Champions
+    (650, 34928, 68574, True, 746.67, 684.08, 412.5),  # Argent Champion
+    (650, 35451, 68663, False, 751.003, 638.146, 411.57),  # The Black Knight
+    (658, 36658, 36658, False, 1023.46, 159.12, 628.2),  # Scourgelord Tyrannus
+]
+# Places in no building part, as map -> DungeonMap id, min x, min y, max x, max y: the arena of the Trial
+# of the Crusader, whose floor is an object that breaks.
+EXTRA_REGIONS = {649: (94, 480.0, 40.0, 650.0, 240.0)}
 CENTER, GRID = 32, 1600 / 3      # yards of a terrain grid, 16 chunks a side
 
 
@@ -160,6 +239,9 @@ def main():
         for row in transforms:
             if row[1] == map_id and row[9] in {level[0] for level in levels}:
                 cpp_floor_regions.append(f"{{ {map_id}, {row[9]}, {cpp_box(map(as_float, row[2:6]))} }},")
+        if map_id in EXTRA_REGIONS:
+            floor_id, *box = EXTRA_REGIONS[map_id]
+            cpp_floor_regions.append(f"{{ {map_id}, {floor_id}, {', '.join(f'{v:.3f}f' for v in box)} }},")
         lua_dungeons.append(f"[{area_id}]={{" + ",".join(
             f"[{floor}]={{{lua_box(map_id, bounds)}}}" for floor, bounds in sorted(shown.items())) + "},")
 
@@ -206,6 +288,8 @@ def main():
         "        struct FloorGroup { uint32 map; int32 group; uint32 dungeonMap; float minHeight; };",
         "        struct FloorRegion { uint32 map; uint32 dungeonMap; float minX, minY, maxX, maxY; };",
         "        struct BossPlace { uint32 entry; uint32 map; float x, y, z; };",
+        "        // credit: the creature or spell of its encounter; named: goes by the encounter's name.",
+        "        struct ScriptBoss { uint32 map; uint32 entry; uint32 credit; bool named; float x, y, z; };",
         "",
         *table("Starting zones and hidden zones: map id, the zone they are in to the server", "Zone", "ZONES", cpp_zones),
         *table("The areas a starting zone's map covers; a zone without any covers its whole zone", "ZoneArea",
@@ -220,7 +304,10 @@ def main():
         *table("The floor of what is in none of those, by place (WorldMapTransforms.dbc)", "FloorRegion",
                "FLOOR_REGIONS", cpp_floor_regions),
         *table("Where bosses are met that spawn somewhere else", "BossPlace", "BOSS_PLACES",
-               [f"{{ {entry}, {place[0]}, {place[1]}f, {place[2]}f, {place[3]}f }}," for entry, place in BOSS_PLACES.items()])[:-1],
+               [f"{{ {entry}, {place[0]}, {place[1]}f, {place[2]}f, {place[3]}f }}," for entry, place in BOSS_PLACES.items()]),
+        *table("Bosses a script brings out: where, and what their encounter is credited by", "ScriptBoss", "SCRIPT_BOSSES",
+               [f"{{ {map_id}, {entry}, {credit}, {str(named).lower()}, {x:.3f}f, {y:.3f}f, {z:.3f}f }},"
+                for map_id, entry, credit, named, x, y, z in SCRIPT_BOSSES])[:-1],
         "    }",
         "}",
         "",
