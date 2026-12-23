@@ -168,7 +168,7 @@ end
 local function expire(age)
     local limit = GetTime() - age
     for _, answer in pairs(answers) do
-        if answer.time < limit then answer.time = -MAP_AGE end
+        if answer.time <= limit then answer.time = -MAP_AGE end
     end
 end
 
@@ -483,7 +483,10 @@ function ns.HookTreasures()
 
     local events = CreateFrame("Frame")
     events:RegisterEvent("CHAT_MSG_ADDON")
-    events:SetScript("OnEvent", function(_, _, prefix, message, _, sender)
-        if prefix == PREFIX and sender == UnitName("player") then receive(message) end
+    events:RegisterEvent("PLAYER_ENTERING_WORLD")
+    events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
+        if event == "PLAYER_ENTERING_WORLD" then
+            expire(0) -- another run of a dungeon has other chests
+        elseif prefix == PREFIX and sender == UnitName("player") then receive(message) end
     end)
 end

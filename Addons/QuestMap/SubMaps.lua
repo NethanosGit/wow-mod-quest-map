@@ -38,12 +38,6 @@ function ns.IsDungeon(key)
     return DUNGEONS[key] ~= nil or (key >= 1000 and DUNGEONS[floor(key / 1000)] ~= nil)
 end
 
--- Whether a map key is of one of several floors of a dungeon.
-function ns.HasFloors(key)
-    local floors = DUNGEONS[floor(key / 1000)]
-    return floors and next(floors, (next(floors))) ~= nil
-end
-
 -- The zone map a starting zone's map is part of, or nil for any other map.
 function ns.ParentOf(area)
     local sub = SUBS[area]
@@ -152,5 +146,5 @@ function ns.ServerOff() return GetTime() < offUntil end
 
 -- Reads a message for signs of that: "OFF", or a request of the add-on's own handed back.
 function ns.WatchServer(message)
-    if message:find("^OFF:") or message:find("^[AITRO]:") then offUntil = GetTime() + OFF_FOR end
+    if message:find("^OFF:") or message:find("^[AITRBO]:") then offUntil = GetTime() + OFF_FOR end
 end

@@ -145,9 +145,9 @@ def main():
         for floor_id, floor, bounds in levels:
             cpp_floors.append(f"{{ {floor_id}, {area_id}, {floor}, {cpp_box(bounds)} }},")
             shown.setdefault(floor, bounds)
-            for row in chunks:
-                if row[3] == floor_id:
-                    cpp_floor_groups.append(f"{{ {map_id}, {row[2]}, {floor_id}, {as_float(row[4]):.1f}f }},")
+        for row in chunks:  # in the client's order, which decides between floors
+            if row[3] in {level[0] for level in levels}:
+                cpp_floor_groups.append(f"{{ {map_id}, {row[2]}, {row[3]}, {as_float(row[4]):.1f}f }},")
         for row in transforms:
             if row[1] == map_id and row[9] in {level[0] for level in levels}:
                 cpp_floor_regions.append(f"{{ {map_id}, {row[9]}, {cpp_box(map(as_float, row[2:6]))} }},")

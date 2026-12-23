@@ -82,6 +82,12 @@ What it does:
   marks the spawn point each rare that is alive is up at, as the server says (a killed one has no
   skull until it respawns), and hovering it draws the patrol path in red. The tooltip gives its name, level and
   creature type. The skulls are on the minimap too (a setting of its own). Needs the module's `R` request.
+  Most dungeon rares are only there in some runs: one that isn't in yours has no skull.
+- Dungeon bosses on the world map: a gold skull at each one, with its name and level when hovered.
+  Inside the dungeon a dead boss has no skull; from outside all are shown. **Show Dungeon Bosses** in
+  DragonUI's map filter menu, listed while a dungeon's map is open, or a setting under QuestMap > Rares
+  turns them off. Bosses that a script brings out have no place of their own and aren't shown, and a
+  boss that is a rare as well is shown as a rare. Needs the module's `B` request.
 - Treasure chests that are up now on the world map. Chests close together share one icon in the
   middle of them, with a gold outline around them while it is hovered (or always, in the settings).
   The tooltip names them and what opens the locked ones. Characters other than rogues aren't shown
@@ -213,6 +219,9 @@ R:<req>:<map area>       -> RR:<req>:<map area>:<count>, RD:<req>:<rows>..., RE:
     <entry>,<x>,<y>                         a rare that is alive now, at the spawn point it is up at
     N,<entry>,<level>,<max level>,<elite>,<type>,<name>
                                             in a dungeon, before the first of each: what it is
+B:<req>:<map area>       -> BR:<req>:<map area>:<count>, BD:<req>:<rows>..., BE:<req>
+    N,... and <entry>,<x>,<y>               a dungeon's bosses, in rows as for R: those alive in the
+                                            instance you are in, or from outside of it all of them
 O:<req>:<quest>,<quest>,...
                          -> OR:<req>:<count>, OD:<req>:<rows>..., OE:<req>
     <quest>,<objective>,<entry>,<map area>,<x>,<y>,<state>,<name>

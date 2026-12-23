@@ -31,6 +31,11 @@
  *       N,<entry>,<level>,<max level>,<elite>,<type>,<name>
  *                                              in a dungeon, before the first of each: what the
  *                                              addon doesn't know of it (<elite> 1 a rare elite)
+ *   B:<req>:<map area>       -> BR:<req>:<map area>:<bosses>, any number of BD rows, BE:<req>
+ *       N,<entry>,... and <entry>,<x>,<y>      the bosses on a dungeon's map, as for R: those still
+ *                                              alive in the player's own instance, or from outside
+ *                                              of it all of them. Bosses a script brings out have
+ *                                              no place of their own and are left out
  *   O:<req>:<quest>,<quest>,...
  *                            -> OR:<req>:<count>, any number of OD rows, OE:<req>
  *       <quest>,<objective>,<entry>,<map area>,<x>,<y>,<state>,<name>
@@ -67,6 +72,7 @@
 #include "GameEventMgr.h"
 #include "GameObject.h"
 #include "GameTime.h"
+#include "InstanceScript.h"
 #include "Log.h"
 #include "Map.h"
 #include "MapMgr.h"
@@ -90,6 +96,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <set>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -116,6 +123,7 @@ namespace QuestMap
             HELLO_TREASURES = 0x4, // T lists the treasure chests that are up on a map
             HELLO_RARES = 0x8, // R lists the rare creatures that are alive on a map
             HELLO_OBJECTIVES = 0x10, // O tells where the moving targets of quests are now
+            HELLO_BOSSES = 0x20, // B lists the bosses on a dungeon's map
         };
 
         // The state field of an O row.
@@ -334,6 +342,7 @@ namespace QuestMap
             std::vector<Giver> givers;
             std::vector<Chest> chests; // every place a treasure chest can be, up or not
             std::vector<Rare> rares;   // every place a rare creature can spawn, alive or not
+            std::vector<Rare> bosses;  // a dungeon's
         };
 
         // The zone and area a spawn stands in.
@@ -359,6 +368,7 @@ namespace QuestMap
         std::unordered_map<ObjectGuid::LowType, SessionState> sItemSessions;
         std::unordered_map<ObjectGuid::LowType, SessionState> sChestSessions;
         std::unordered_map<ObjectGuid::LowType, SessionState> sRareSessions;
+        std::unordered_map<ObjectGuid::LowType, SessionState> sBossSessions;
         std::unordered_map<ObjectGuid::LowType, SessionState> sObjectiveSessions;
 
         // Quest targets: the zone maps of each zone (no floors), the spawns of each creature an
@@ -784,8 +794,9 @@ namespace QuestMap
             if (FindBuilding(giver, root, set, group))
             {
                 float height = std::numeric_limits<float>::lowest();
+                // Of a part listed for several floors, the client takes the last.
                 for (Maps::FloorGroup const& part : Maps::FLOOR_GROUPS)
-                    if (part.map == giver.map && part.group == group && part.minHeight <= giver.worldZ && part.minHeight > height)
+                    if (part.map == giver.map && part.group == group && part.minHeight <= giver.worldZ && part.minHeight >= height)
                     {
                         height = part.minHeight;
                         dungeonMap = part.dungeonMap;
@@ -847,6 +858,7 @@ namespace QuestMap
             area.givers = std::move(givers);
             std::erase_if(area.chests, [&](Chest const& chest) { return elsewhere(chest.place); });
             std::erase_if(area.rares, [&](Rare const& rare) { return elsewhere(rare.place); });
+            std::erase_if(area.bosses, [&](Rare const& boss) { return elsewhere(boss.place); });
         }
 
         // The creatures quest objectives count, where they spawn, and which of them move about:
@@ -1047,13 +1059,14 @@ namespace QuestMap
             uint32 computed = 0;
             uint32 pins = 0;
             uint32 chests = 0;
+            uint32 bosses = 0;
             uint32 rares = 0;
 
             // entries: the giver entries the spawn can be, with their scripts. A treasure chest
             // (chest = its spawn id) is placed the same way, but every one of its spawns is kept.
             auto place = [&](SpawnData const& data, std::vector<std::pair<uint32, uint32>> const& entries, bool object,
                 std::unordered_map<uint32, Place>& saved, std::unordered_map<uint32, std::vector<int16>> const& events,
-                char const* table, ObjectGuid::LowType chest, bool rare = false)
+                char const* table, ObjectGuid::LowType chest, std::vector<Rare> MapArea::* creatureList = nullptr)
             {
                 // The maps to try: those of the spawn's zone and of its map's caves, or its dungeon's.
                 std::vector<uint32> areas;
@@ -1130,11 +1143,11 @@ namespace QuestMap
                         if (event != events.end())
                             giver.events = event->second;
                         SetProgressionGate(giver, scriptId);
-                        if (rare)
+                        if (creatureList)
                         {
-                            target.rares.push_back({ std::move(giver), data.spawnId,
+                            (target.*creatureList).push_back({ std::move(giver), data.spawnId,
                                 sPoolMgr->IsPartOfAPool<Creature>(data.spawnId) != 0 });
-                            ++rares;
+                            ++(creatureList == &MapArea::rares ? rares : bosses);
                             continue;
                         }
                         if (chest)
@@ -1152,6 +1165,20 @@ namespace QuestMap
                     }
                 }
             };
+
+            // The dungeon creatures with several up at once, by map and entry: not a rare or a boss
+            // then, whatever the database calls them, but a boss's guards or a part of its script.
+            std::map<std::pair<uint32, uint32>, uint32> difficulties;
+            std::set<std::pair<uint32, uint32>> several;
+            for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
+            {
+                if (!sDungeons.count(data.mapid) || sPoolMgr->IsPartOfAPool<Creature>(data.spawnId))
+                    continue;
+                uint32& seen = difficulties[{ data.mapid, data.id }];
+                if (seen & data.spawnMask)
+                    several.insert({ data.mapid, data.id });
+                seen |= data.spawnMask;
+            }
 
             std::vector<std::pair<uint32, uint32>> entries;
             for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
@@ -1177,6 +1204,7 @@ namespace QuestMap
                 {
                     CreatureTemplate const* creature = entry ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
                     if (!creature || (creature->rank != RANK_RARE_ELITE && creature->rank != RANK_RARE)
+                        || several.count({ data.mapid, entry })
                         || std::any_of(entries.begin(), entries.end(), [&](auto const& e) { return e.first == entry; }))
                         continue;
                     entries.emplace_back(entry, data.ScriptId ? data.ScriptId : creature->ScriptID);
@@ -1187,7 +1215,17 @@ namespace QuestMap
                     bool eventOnly = event != creatureEvents.end()
                         && std::any_of(event->second.begin(), event->second.end(), [](int16 e) { return e > 0; });
                     if (!eventOnly)
-                        place(data, entries, false, savedCreatures, creatureEvents, "creature", 0, true);
+                        place(data, entries, false, savedCreatures, creatureEvents, "creature", 0, &MapArea::rares);
+                }
+
+                // The bosses, by the core's list of dungeon encounters. The few that are rares as
+                // well are listed as those alone.
+                CreatureTemplate const* creature = sDungeons.count(data.mapid) ? sObjectMgr->GetCreatureTemplate(data.id) : nullptr;
+                if (creature && creature->HasFlagsExtra(CREATURE_FLAG_EXTRA_DUNGEON_BOSS) && creature->rank != RANK_RARE_ELITE
+                    && creature->rank != RANK_RARE && !several.count({ data.mapid, data.id }))
+                {
+                    entries.assign(1, { data.id, data.ScriptId ? data.ScriptId : creature->ScriptID });
+                    place(data, entries, false, savedCreatures, creatureEvents, "creature", 0, &MapArea::bosses);
                 }
             }
 
@@ -1213,8 +1251,8 @@ namespace QuestMap
 
             BuildTargets(savedCreatures, creatureEvents);
 
-            LOG_INFO("server.loading", ">> mod-quest-map: {} quest giver pins, {} treasure chest places and {} rare places on {} zone maps; "
-                "worked out {} zones", pins, chests, rares, sAreas.size(), computed);
+            LOG_INFO("server.loading", ">> mod-quest-map: {} quest giver pins, {} treasure chest places, {} rare places and {} bosses on {} zone maps; "
+                "worked out {} zones", pins, chests, rares, bosses, sAreas.size(), computed);
         }
 
         // ---- who sees what ---------------------------------------------------------------------
@@ -1388,7 +1426,7 @@ namespace QuestMap
 
         void HandleHello(Player* player, std::string const& req)
         {
-            Send(player, Acore::StringFormat("HI:{}:{}:{}", req, PROTOCOL_VERSION, uint32(HELLO_GIVERS | HELLO_ITEMS | HELLO_TREASURES | HELLO_RARES | HELLO_OBJECTIVES)));
+            Send(player, Acore::StringFormat("HI:{}:{}:{}", req, PROTOCOL_VERSION, uint32(HELLO_GIVERS | HELLO_ITEMS | HELLO_TREASURES | HELLO_RARES | HELLO_OBJECTIVES | HELLO_BOSSES)));
         }
 
         void HandleArea(Player* player, std::string const& req, std::vector<std::string_view> const& args)
@@ -1623,6 +1661,21 @@ namespace QuestMap
 
         // Whether a rare is there to be fought: picked by its spawn pool, and not killed and
         // waiting to respawn. Holds where no player is near and the creature isn't loaded.
+        // Whether a creature is about to be taken out of the world. Most dungeon rares are only
+        // there in some of the runs: their script decides as the instance is made, but the ones
+        // that aren't leave no sooner than a player comes near.
+        bool IsLeaving(Creature const* creature)
+        {
+            struct Events : EventProcessor
+            {
+                static EventList const& Of(EventProcessor const& processor) { return processor.*(&Events::m_events); }
+            };
+            for (auto const& [time, event] : Events::Of(creature->m_Events))
+                if (dynamic_cast<ForcedDespawnDelayEvent const*>(event))
+                    return true;
+            return false;
+        }
+
         bool IsAlive(Map* map, Rare const& rare, time_t now)
         {
             if (rare.pooled && !map->GetPoolData().IsSpawnedObject<Creature>(rare.spawn))
@@ -1634,12 +1687,38 @@ namespace QuestMap
             if (range.first != range.second)
             {
                 for (auto itr = range.first; itr != range.second; ++itr)
-                    if (itr->second->GetEntry() == rare.place.entry && itr->second->IsAlive())
+                    if (itr->second->GetEntry() == rare.place.entry && itr->second->IsAlive() && !IsLeaving(itr->second))
                         return true;
                 return false;
             }
 
-            return map->GetCreatureRespawnTime(rare.spawn) <= now;
+            // An instance is loaded whole, so there it is gone. Elsewhere no one is near it.
+            return !map->Instanceable() && map->GetCreatureRespawnTime(rare.spawn) <= now;
+        }
+
+        // Whether a boss's encounter is over in an instance, which some bosses outlive.
+        bool IsDefeated(Map* map, uint32 entry)
+        {
+            InstanceMap* instance = map->ToInstanceMap();
+            InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
+            DungeonEncounterList const* encounters = script ? sObjectMgr->GetDungeonEncounterList(map->GetId(), map->GetDifficulty()) : nullptr;
+            if (!encounters)
+                return false;
+            for (DungeonEncounter const* encounter : *encounters)
+                if (encounter->creditType == ENCOUNTER_CREDIT_KILL_CREATURE && encounter->creditEntry == entry
+                    && (script->GetCompletedEncounterMask() & (1 << encounter->dbcEntry->encounterIndex)))
+                    return true;
+            return false;
+        }
+
+        // The N row of a dungeon's rare or boss.
+        std::string DescribeCreature(Player* player, CreatureTemplate const* creature, std::size_t budget)
+        {
+            std::string name = creature->Name;
+            if (CreatureLocale const* names = sObjectMgr->GetCreatureLocale(creature->Entry))
+                ObjectMgr::GetLocaleString(names->Name, player->GetSession()->GetSessionDbLocaleIndex(), name);
+            return Fit(Acore::StringFormat("N,{},{},{},{},{},", creature->Entry, uint32(creature->minlevel),
+                uint32(creature->maxlevel), creature->rank == RANK_RARE_ELITE ? 1 : 0, uint32(creature->type)), name, budget);
         }
 
         // The rare creatures that are alive on a map right now, at the spawn point each is up at.
@@ -1668,7 +1747,6 @@ namespace QuestMap
                 if (map)
                 {
                     time_t const now = GameTime::GetGameTime().count();
-                    int locale = player->GetSession()->GetSessionDbLocaleIndex();
                     std::size_t const budget = MAX_PAYLOAD - std::string("RD:" + req).size() - 1;
                     std::unordered_set<std::string> listed;
                     std::unordered_set<uint32> named; // the dungeon's rares already described
@@ -1679,14 +1757,7 @@ namespace QuestMap
                         uint32 entry = rare.place.entry;
                         CreatureTemplate const* creature = map->Instanceable() ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
                         if (creature && named.insert(entry).second)
-                        {
-                            std::string name = creature->Name;
-                            if (CreatureLocale const* names = sObjectMgr->GetCreatureLocale(entry))
-                                ObjectMgr::GetLocaleString(names->Name, locale, name);
-                            rows.push_back(Fit(Acore::StringFormat("N,{},{},{},{},{},", entry, uint32(creature->minlevel),
-                                uint32(creature->maxlevel), creature->rank == RANK_RARE_ELITE ? 1 : 0, uint32(creature->type)),
-                                name, budget));
-                        }
+                            rows.push_back(DescribeCreature(player, creature, budget));
                         std::string row = Acore::StringFormat("{},{},{}", entry, rare.place.x, rare.place.y);
                         if (listed.insert(row).second)
                         {
@@ -1700,6 +1771,58 @@ namespace QuestMap
             Send(player, Acore::StringFormat("RR:{}:{}:{}", req, id, count));
             SendRows(player, "RD:" + req, rows);
             Send(player, "RE:" + req);
+        }
+
+        // The bosses on a dungeon's map.
+        void HandleBosses(Player* player, std::string const& req, std::vector<std::string_view> const& args)
+        {
+            uint32 id = 0;
+            if (args.size() < 3 || !ParseUInt(args[2], id))
+            {
+                SendError(player, req, "bad");
+                return;
+            }
+
+            std::vector<std::string> rows;
+            uint32 count = 0;
+            auto itr = sAreas.find(id);
+            if (itr != sAreas.end() && !itr->second.bosses.empty())
+            {
+                MapArea& area = itr->second;
+                Viewer viewer;
+                viewer.player = player;
+                viewer.everything = player->IsGameMaster();
+                viewer.progression = ProgressionState(player);
+                viewer.phaseMask = PhaseOn(player, area);
+
+                if (MapShown(viewer, area))
+                {
+                    Sift(area);
+                    // From outside there is no instance to tell which are still alive.
+                    Map* map = player->GetMapId() == area.map ? player->GetMap() : nullptr;
+                    time_t const now = GameTime::GetGameTime().count();
+                    std::size_t const budget = MAX_PAYLOAD - std::string("BD:" + req).size() - 1;
+                    std::unordered_set<uint32> named;
+                    for (Rare const& boss : area.bosses)
+                    {
+                        uint32 entry = boss.place.entry;
+                        CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(entry);
+                        if (!creature || !Shows(viewer, boss.place) || (map && (!InDifficulty(player, boss.place)
+                            || !IsAlive(map, boss, now) || IsDefeated(map, entry))))
+                            continue;
+                        // A spawn for each difficulty is one boss still.
+                        if (!named.insert(entry).second)
+                            continue;
+                        rows.push_back(DescribeCreature(player, creature, budget));
+                        rows.push_back(Acore::StringFormat("{},{},{}", entry, boss.place.x, boss.place.y));
+                        ++count;
+                    }
+                }
+            }
+
+            Send(player, Acore::StringFormat("BR:{}:{}:{}", req, id, count));
+            SendRows(player, "BD:" + req, rows);
+            Send(player, "BE:" + req);
         }
 
         // A world position as a zone map of its zone and a place on it, in 1/10000 of the map.
@@ -1976,6 +2099,13 @@ namespace QuestMap
                 else
                     SendError(player, req, "busy");
             }
+            else if (command == "B")
+            {
+                if (TakeToken(sBossSessions[player->GetGUID().GetCounter()]))
+                    HandleBosses(player, req, args);
+                else
+                    SendError(player, req, "busy");
+            }
             else if (command == "O")
             {
                 if (TakeToken(sObjectiveSessions[player->GetGUID().GetCounter()]))
@@ -2023,6 +2153,7 @@ public:
         sItemSessions.erase(player->GetGUID().GetCounter());
         sChestSessions.erase(player->GetGUID().GetCounter());
         sRareSessions.erase(player->GetGUID().GetCounter());
+        sBossSessions.erase(player->GetGUID().GetCounter());
         sObjectiveSessions.erase(player->GetGUID().GetCounter());
     }
 };

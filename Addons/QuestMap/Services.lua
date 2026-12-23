@@ -478,6 +478,7 @@ local function filterEntries(own)
     entries[#entries + 1] = ns.DropsMenuEntry()
     entries[#entries + 1] = ns.RaresMenuEntry()
     entries[#entries + 1] = ns.TreasuresMenuEntry()
+    entries[#entries + 1] = ns.BossesMenuEntry()
     entries[#entries + 1] = { isDivider = true }
     entries[#entries + 1] = { text = "Map Icons", isTitle = true }
     for _, group in ipairs(ns.GROUPS) do

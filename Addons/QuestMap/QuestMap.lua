@@ -24,7 +24,7 @@ local RETRY = 1.5          -- after "busy"
 local MAP_AGE = 30         -- seconds an answer serves the world map
 local MINIMAP_AGE = 300    -- ... and the minimap, before asking again
 local STEP = 0.05          -- seconds between checks
-local FLOOR_CHECK = 2      -- seconds between checks of the dungeon floor the player is on
+local LOCATE_MIN, LOCATE_MAX = 5, 60 -- seconds between tries to find the map the player is on
 local COLOR = { 1, 0.72, 0, 0.5 }
 local HIGHLIGHT = { 0.93, 0.46, 0.13, 0.8 }
 
@@ -62,7 +62,7 @@ local homeArea             -- the key of the map the player is on: its area, or 
 local homeFile             -- ... and its name, with the floor, as DragonUI keys its entrances
 local rehome = true
 local nextLocate = 0
-local nextFloor = 0
+local locateWait = 0
 local miniRoutes = {}      -- the home area's paths in yards
 local miniStale = true
 local miniPins, pinsUsed = {}, 0
@@ -267,12 +267,16 @@ local function playerPosition()
     end
     local x, y = GetPlayerMapPosition("player")
     if x == 0 and y == 0 then
+        -- Off the selected map: on another floor of a dungeon now, which no event tells of. Looked
+        -- up at once, and ever less often while there is no map to find.
         if not WorldMapFrame:IsShown() and GetTime() >= nextLocate then
-            nextLocate = GetTime() + 5
+            locateWait = math.min(math.max(locateWait * 2, LOCATE_MIN), LOCATE_MAX)
+            nextLocate = GetTime() + locateWait
             setHome()
         end
         return lastPosition()
     end
+    nextLocate, locateWait = 0, 0
     local map = MAPS[ns.MapKey()]
     if not map then return lastPosition() end
     lastPlace.x, lastPlace.y, lastPlace.map =
@@ -951,11 +955,8 @@ local function updateMini(_, delta)
         hideSpots()
         return
     end
-    -- No event tells of a stair taken to another floor of a dungeon.
-    if inside and ns.HasFloors(homeArea) and not WorldMapFrame:IsShown() and GetTime() >= nextFloor then
-        nextFloor = GetTime() + FLOOR_CHECK
-        setHome()
-    end
+    -- Notices a change of floor, also where there is nothing to place.
+    if inside then playerPosition() end
     if db.pins or DATA[homeArea] then ensure(homeArea, MINIMAP_AGE) end
     drawPins()
     drawServices()
@@ -1000,12 +1001,14 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, _, sender)
         ns.HookWorldMap()
         ns.HookServices()
         ns.HookRares()
+        ns.HookBosses()
         ns.HookDrops()
         ns.HookTreasures()
         ns.HookObjectives()
         ns.BuildOptions()
     elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
         rehome = true
+        nextLocate, locateWait = 0, 0
         lastPlace.x = nil
         updateIndoors()
     elseif event == "MINIMAP_UPDATE_ZOOM" then

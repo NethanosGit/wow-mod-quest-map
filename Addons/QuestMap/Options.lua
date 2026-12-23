@@ -106,7 +106,7 @@ local function buildRarePage()
 
     local title = page:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 16, -16)
-    title:SetText("Rares and rare elites")
+    title:SetText("Rares, rare elites and dungeon bosses")
 
     checkbox(page, "Rares", "Show Rares/Elites on the world map", -44,
         function() return ns.char.rares end, ns.SetRaresShown)
@@ -119,6 +119,8 @@ local function buildRarePage()
     checkbox(page, "RareMinimap", "Show them on the minimap too", -92,
         function() return ns.char.rareMinimap end,
         function(shown) ns.char.rareMinimap = shown end)
+    checkbox(page, "Bosses", "Show dungeon bosses on the world map", -124,
+        function() return ns.char.bosses end, ns.SetBossesShown)
 
     InterfaceOptions_AddCategory(page)
 end
