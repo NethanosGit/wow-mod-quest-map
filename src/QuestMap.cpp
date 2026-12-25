@@ -302,6 +302,9 @@ namespace QuestMap
             ObjectGuid::LowType spawn = 0;
             bool pooled = false; // picked by a spawn pool
             Maps::ScriptBoss const* script = nullptr; // a boss with no spawn: its script brings it out
+            // Of a boss that has a level 60 version of its own (mod-individual-progression's Naxxramas
+            // and Onyxia): -1 that one, 1 the stock one. 0 = there is only the one.
+            int8 version = 0;
         };
 
         // One spawn of a creature a quest objective asks for, or of one that drops an objective's item.
@@ -876,6 +879,32 @@ namespace QuestMap
             std::erase_if(area.bosses, [&](Rare const& boss) { return elsewhere(boss.place); });
         }
 
+        // Whether a creature is one of the bosses the core has no encounter for.
+        bool IsUnlistedBoss(uint32 map, uint32 entry)
+        {
+            return std::any_of(std::begin(Maps::UNLISTED_BOSSES), std::end(Maps::UNLISTED_BOSSES),
+                [&](Maps::UnlistedBoss const& boss) { return boss.map == map && boss.entry == entry; });
+        }
+
+        // Tells the versions of a boss apart: creatures of one name in one dungeon, the lowest level first.
+        void FindBossVersions()
+        {
+            std::map<std::pair<uint32, std::string>, std::set<std::pair<uint32, uint32>>> versions; // level and entry
+            auto each = [&](auto const& visit)
+            {
+                for (auto& [id, area] : sAreas)
+                    for (Rare& boss : area.bosses)
+                        if (CreatureTemplate const* creature = boss.script ? nullptr : sObjectMgr->GetCreatureTemplate(boss.place.entry))
+                            visit(boss, versions[{ area.map, creature->Name }], creature->maxlevel);
+            };
+            each([](Rare& boss, auto& found, uint32 level) { found.insert({ level, boss.place.entry }); });
+            each([](Rare& boss, auto& found, uint32)
+            {
+                if (found.size() > 1)
+                    boss.version = found.begin()->second == boss.place.entry ? -1 : 1;
+            });
+        }
+
         // The creatures quest objectives count, where they spawn, and which of them move about:
         // walk a path (their own, a SmartAI one or their formation leader's), wander far, or are
         // picked from several spawn points by a pool; and that are in no more than
@@ -1235,13 +1264,17 @@ namespace QuestMap
                         place(data, entries, false, savedCreatures, creatureEvents, "creature", 0, &MapArea::rares);
                 }
 
-                // The bosses, by the core's list of dungeon encounters. A few are rares as well.
+                // The bosses, by the core's list of dungeon encounters and ours of those it lacks. A few
+                // are rares as well.
                 CreatureTemplate const* creature = sDungeons.count(data.mapid) ? sObjectMgr->GetCreatureTemplate(data.id) : nullptr;
-                if (creature && creature->HasFlagsExtra(CREATURE_FLAG_EXTRA_DUNGEON_BOSS)
+                if (creature && (creature->HasFlagsExtra(CREATURE_FLAG_EXTRA_DUNGEON_BOSS) || IsUnlistedBoss(data.mapid, data.id))
                     && !several.count({ data.mapid, data.id }))
                 {
                     entries.assign(1, { data.id, data.ScriptId ? data.ScriptId : creature->ScriptID });
                     SpawnData met = data;
+                    // One its script brings into the normal phase later is still ahead.
+                    if (!(met.phaseMask & PHASEMASK_NORMAL))
+                        met.phaseMask = PHASEMASK_ANYWHERE;
                     for (Maps::BossPlace const& boss : Maps::BOSS_PLACES)
                         if (boss.entry == data.id && boss.map == data.mapid)
                         {
@@ -1272,6 +1305,7 @@ namespace QuestMap
                 entries.assign(1, { boss.entry, 0 });
                 place(met, entries, false, savedCreatures, creatureEvents, "creature", 0, &MapArea::bosses, &boss);
             }
+            FindBossVersions();
 
             for (auto const& [spawnId, data] : sObjectMgr->GetAllGOData())
             {
@@ -1332,6 +1366,10 @@ namespace QuestMap
                     return 0;
                 return giver.zone == ZONE_ISLE_OF_QUEL_DANAS ? IP_STATE_QUEL_DANAS : IP_STATE_TBC;
             }
+
+            // A Northrend raid to the client, but mod-individual-progression opens its level 60 version in Classic.
+            if (giver.map == MAP_NAXXRAMAS)
+                return 0;
 
             MapEntry const* map = sMapStore.LookupEntry(giver.map);
             uint32 expansion = map ? map->Expansion() : 0;
@@ -1915,6 +1953,9 @@ namespace QuestMap
                         CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(entry);
                         if (!creature || !Shows(viewer, boss.place) || (boss.script && !IsDue(player, map, *boss.script)) || (map && (!InDifficulty(player, boss.place)
                             || !IsAhead(map, boss, now))))
+                            continue;
+                        // From outside, of a boss with two versions the one of the player's progression.
+                        if (!map && boss.version && (boss.version < 0) != (viewer.progression < IP_STATE_WOTLK))
                             continue;
                         // A spawn for each difficulty is one boss still.
                         if (!named.insert(entry).second)

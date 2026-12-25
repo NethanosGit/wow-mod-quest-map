@@ -23,6 +23,7 @@ namespace QuestMap
         struct FloorGroup { uint32 map; int32 group; uint32 dungeonMap; float minHeight; };
         struct FloorRegion { uint32 map; uint32 dungeonMap; float minX, minY, maxX, maxY; };
         struct BossPlace { uint32 entry; uint32 map; float x, y, z; };
+        struct UnlistedBoss { uint32 map; uint32 entry; };
         // credit: the creature or spell of its encounter; named: goes by the encounter's name; team: the
         // side it is for (2 = both); event: the game event it comes with; state: the boss state of the
         // instance's script that tells it is over, where the credit doesn't.
@@ -2866,6 +2867,18 @@ namespace QuestMap
             { 17225, 532, -11142.712f, -1891.193f, 92.25f },
         };
 
+        // Bosses with a spawn but no encounter in DungeonEncounter.dbc
+        constexpr UnlistedBoss UNLISTED_BOSSES[] = {
+            { 554, 19218 },
+            { 554, 19710 },
+            { 608, 29266 },
+            { 608, 29312 },
+            { 608, 29313 },
+            { 608, 29314 },
+            { 631, 37126 },
+            { 668, 36723 },
+        };
+
         // Bosses a script brings out: where, and what their encounter is credited by
         constexpr ScriptBoss SCRIPT_BOSSES[] = {
             { 36, 643, 643, false, -289.453f, -513.009f, 49.679f },
@@ -2894,6 +2907,7 @@ namespace QuestMap
             { 469, 11583, 11583, false, -7587.760f, -1261.430f, 482.210f },
             { 531, 15517, 15517, false, -9173.090f, 2107.330f, -65.086f },
             { 532, 16152, 16152, false, -11126.300f, -1929.110f, 49.329f },
+            { 532, 16816, 22520, true, -11080.659f, -1876.299f, 221.153f, 2, 0, 8 },
             { 533, 16063, 59450, true, 2528.790f, -2948.580f, 245.633f },
             { 534, 17767, 17767, false, 4936.220f, -1513.440f, 1327.190f },
             { 534, 17808, 17808, false, 4938.750f, -1510.620f, 1327.080f },
