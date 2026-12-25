@@ -28,6 +28,18 @@ EXTRA_PARTS = {578: (24752, 46)}
 # Bosses whose spawn point isn't where they are met, as entry -> map, x, y, z: Nightbane flies about
 # outside of Karazhan and lands on the Master's Terrace.
 BOSS_PLACES = {17225: (532, -11142.712, -1891.193, 92.250)}
+# Bosses DungeonEncounter.dbc has no encounter for, by map and entry: the core doesn't flag them as
+# bosses. Their places are those of their spawns.
+UNLISTED_BOSSES = [
+    (554, 19218),  # Gatewatcher Gyro-Kill
+    (554, 19710),  # Gatewatcher Iron-Hand
+    (608, 29266),  # Xevozz
+    (608, 29312),  # Lavanthor
+    (608, 29313),  # Ichoron
+    (608, 29314),  # Zuramat the Obliterator
+    (631, 37126),  # Sister Svalna
+    (668, 36723),  # Frostsworn General
+]
 # Bosses a script brings out, or whose encounter is credited by a spell: the world database has no
 # spawn the module can go by. Places from the core's scripts and tables, as map, creature shown, credit
 # of its encounter in instance_encounters (a creature or a spell), whether it goes by the encounter's
@@ -62,6 +74,7 @@ SCRIPT_BOSSES = [
     (469, 11583, 11583, False, -7587.76, -1261.43, 482.21),  # Nefarian, at Lord Victor Nefarius
     (531, 15517, 15517, False, -9173.09, 2107.33, -65.086),  # Ouro
     (532, 16152, 16152, False, -11126.3, -1929.11, 49.329),  # Attumen the Huntsman, at Midnight
+    (532, 16816, 22520, True, -11080.659, -1876.299, 221.153, 2, 0, 8),  # Chess Event: Echo of Medivh, mid-board
     (533, 16063, 59450, True, 2528.79, -2948.58, 245.633),  # The Four Horsemen
     (534, 17767, 17767, False, 4936.22, -1513.44, 1327.19),  # Rage Winterchill
     (534, 17808, 17808, False, 4938.75, -1510.62, 1327.08),  # Anetheron
@@ -296,6 +309,7 @@ def main():
         "        struct FloorGroup { uint32 map; int32 group; uint32 dungeonMap; float minHeight; };",
         "        struct FloorRegion { uint32 map; uint32 dungeonMap; float minX, minY, maxX, maxY; };",
         "        struct BossPlace { uint32 entry; uint32 map; float x, y, z; };",
+        "        struct UnlistedBoss { uint32 map; uint32 entry; };",
         "        // credit: the creature or spell of its encounter; named: goes by the encounter's name; team: the",
         "        // side it is for (2 = both); event: the game event it comes with; state: the boss state of the",
         "        // instance's script that tells it is over, where the credit doesn't.",
@@ -316,6 +330,8 @@ def main():
                "FLOOR_REGIONS", cpp_floor_regions),
         *table("Where bosses are met that spawn somewhere else", "BossPlace", "BOSS_PLACES",
                [f"{{ {entry}, {place[0]}, {place[1]}f, {place[2]}f, {place[3]}f }}," for entry, place in BOSS_PLACES.items()]),
+        *table("Bosses with a spawn but no encounter in DungeonEncounter.dbc", "UnlistedBoss", "UNLISTED_BOSSES",
+               [f"{{ {map_id}, {entry} }}," for map_id, entry in UNLISTED_BOSSES]),
         *table("Bosses a script brings out: where, and what their encounter is credited by", "ScriptBoss", "SCRIPT_BOSSES",
                [f"{{ {map_id}, {entry}, {credit}, {str(named).lower()}, {x:.3f}f, {y:.3f}f, {z:.3f}f"
                 + "".join(f", {value}" for value in rest) + " },"

@@ -91,9 +91,14 @@ What it does:
   Inside the dungeon a dead boss has no skull; from outside all are shown. **Show Dungeon Bosses** in
   DragonUI's map filter menu, listed while a dungeon's map is open, or a setting under QuestMap > Rares
   turns them off. A boss only a script brings out (Ragnaros, Attumen, Grubbis) has its skull where it
-  appears, until its encounter is done; the Icecrown Gunship Battle's is where your side boards. The
-  Black Morass's three come out of portals here and there and aren't shown. A boss
-  that is a rare as well has the gold skull alone, and its rare's skull with this off. Needs the module's `B` request.
+  appears, until its encounter is done; the Icecrown Gunship Battle's is where your side boards, and
+  the Chess Event's in Karazhan is in the middle of the board. Bosses the game lists no encounter for
+  (the Mechanar's gatewatchers, the Violet Hold's prisoners, the Frostsworn General, Sister Svalna)
+  and those that only come out later (Atal'alarion, Dreamscythe and Weaver in the Sunken Temple) have
+  one too. With mod-individual-progression, Naxxramas and Onyxia's Lair show their level 60 bosses from
+  outside before WotLK, and the level 80 ones from then on. The Black Morass's three come out of portals
+  here and there and aren't shown. A boss that is a rare as well has the gold skull alone, and its rare's
+  skull with this off. Needs the module's `B` request.
 - Treasure chests that are up now on the world map. Chests close together share one icon in the
   middle of them, with a gold outline around them while it is hovered (or always, in the settings).
   The tooltip names them and what opens the locked ones. Characters other than rogues aren't shown
@@ -198,7 +203,7 @@ shape: a client that checks for version 1 exactly has to accept 2 as well.
 | `QuestMap.Enable` | 1 | Master switch. |
 | `QuestMap.SaveZoneData` | 1 | Save worked-out spawn zones for later starts. |
 | `QuestMap.MaxPinsPerGiver` | 3 | Pins one giver gets on one zone map at most. |
-| `QuestMap.HideLockedContinents` | 1 | With IP: no givers on continents not open yet. |
+| `QuestMap.HideLockedContinents` | 1 | With IP: no givers on continents not open yet. Naxxramas isn't held back: its level 60 version opens in Classic. |
 | `QuestMap.MovingTargetMaxPlaces` | 3 | `O` covers creatures in at most this many places at once (a spawn pool counts once). Read at startup. |
 
 ## Protocol
