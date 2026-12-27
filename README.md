@@ -28,6 +28,9 @@ shows, and the server answers with the ones whose quests you can take right now.
   for as well: a starting zone's map lists what is in that zone alone, a cave's what is really inside
   it, and a dungeon's floor what is on that floor. The client's own Wrath dungeon maps need no patch.
   A dungeon's rares and chests are those of the instance you are in.
+- **Quest markers in dungeons and raids.** The game's own data has next to none for Classic and Burning
+  Crusade dungeons. [SQL](#dungeon-quest-markers) adds them for 631 quests: the usual numbers, and the "?"
+  of a hand-in, on the dungeon's map. They are the client's own markers, so they need no addon.
 - **Repeatable and trivial quests** are flagged, so the addon can draw a blue "!" or hide the grey
   low-level ones (`Quests.LowLevelHideDiff`).
 
@@ -54,9 +57,24 @@ Clone it into `mod-quest-map` exactly: AzerothCore derives the loader symbol
 (`Addmod_quest_mapScripts`) from the folder name. Re-run CMake, build, and copy
 `conf/mod_quest_map.conf.dist` to `mod_quest_map.conf` next to `worldserver.conf`.
 
-There is no SQL to apply. On the first start the module works out the zone of every quest giver
+The server applies the module's SQL by itself when it starts. On the first start the module works out the zone of every quest giver
 spawn without one from the map files and, with `QuestMap.SaveZoneData = 1`, saves it in
 `creature.zoneId` / `gameobject.zoneId`, so that start takes a little longer.
+
+### Dungeon quest markers
+
+`data/sql/db-world/mod_quest_map_dungeon_quest_markers.sql` adds rows to `quest_poi` and
+`quest_poi_points`, with ids from 200 to 299, which the game's own don't use. It changes none of the
+game's rows, but it clears that range first: move any markers of your own out of it.
+
+- The places are where the targets and quest NPCs spawn, with
+  [mod-individual-progression](https://github.com/Grimfeather/mod-individual-progression) and without.
+- Left out: items that most of a dungeon's creatures drop, such as Zul'Gurub's coins, and targets that
+  only a script or an event brings.
+- **Without Project Reforged's or Trimitor's maps**, the Classic and Burning Crusade markers have no map
+  to show on. They do no harm, but if you don't want them, delete the SQL file before starting the
+  server. If it has already run, use the one in `data/sql/uninstall`.
+- Removing the module leaves the markers in the database: run the file in `data/sql/uninstall` for that too.
 
 ## QuestMap addon
 
@@ -191,6 +209,7 @@ Based on upstream commit `3e37483`.
 | Quests started by looted items on the addon's world map, with the `I` request that lists the ones you can take. | `src/QuestMap.cpp`, `Addons/QuestMap` |
 | Treasure chests that are up now on the addon's world map, with the `T` request that lists them. | `src/QuestMap.cpp`, `Addons/QuestMap` |
 | Quest targets that move, on the addon's maps and followed by a TomTom waypoint, with the `O` request that says where they are now. | `src/QuestMap.cpp`, `Addons/QuestMap` |
+| Quest markers in 53 dungeons and raids, where the game's own data has none. | `data/sql` |
 | Markers on the starting zone, cave and dungeon maps of Trimitor's WDM patch (Project Reforged). | `src/QuestMapMaps.h`, `src/QuestMap.cpp`, `Addons/QuestMap` |
 
 Flags 1 and 2 and the `A` request are unchanged. The protocol version is now 2, as `I` and `R` changed
