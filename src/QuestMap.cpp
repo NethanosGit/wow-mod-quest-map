@@ -89,6 +89,7 @@
 #include "Timer.h"
 #include "Util.h"
 #include "World.h"
+#include "WorldConfig.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
 #include <algorithm>
@@ -879,6 +880,16 @@ namespace QuestMap
             std::erase_if(area.bosses, [&](Rare const& boss) { return elsewhere(boss.place); });
         }
 
+        // Every creature a spawn can come out as, its own entry first.
+        void SpawnEntries(CreatureData const& data, std::vector<uint32>& entries)
+        {
+            entries.assign(1, data.id);
+            if (SpawnEntryList const* choices = sObjectMgr->GetSpawnEntries(SPAWN_TYPE_CREATURE, data.spawnId))
+                for (SpawnEntryChoice const& choice : *choices)
+                    if (choice.entry != data.id)
+                        entries.push_back(choice.entry);
+        }
+
         // Whether a creature is one of the bosses the core has no encounter for.
         bool IsUnlistedBoss(uint32 map, uint32 entry)
         {
@@ -989,6 +1000,7 @@ namespace QuestMap
             // The places each creature can be at once: its spawns, a spawn pool counted once.
             std::unordered_map<uint32, uint32> places;
             std::unordered_map<uint32, std::unordered_set<uint32>> pools;
+            std::vector<uint32> spawnEntries;
             for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
             {
                 MapEntry const* map = sMapStore.LookupEntry(data.mapid);
@@ -1004,7 +1016,8 @@ namespace QuestMap
 
                 auto saved = savedZones.find(spawnId);
                 auto event = events.find(spawnId);
-                for (uint32 entry : { data.id, data.id2, data.id3 })
+                SpawnEntries(data, spawnEntries);
+                for (uint32 entry : spawnEntries)
                 {
                     CreatureTemplate const* creature = entry && targets.count(entry) ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
                     if (!creature)
@@ -1047,9 +1060,12 @@ namespace QuestMap
                 if (member == info.leaderGUID || !movingSpawns.count(info.leaderGUID))
                     continue;
                 if (CreatureData const* data = sObjectMgr->GetCreatureData(member))
-                    for (uint32 entry : { data->id, data->id2, data->id3 })
+                {
+                    SpawnEntries(*data, spawnEntries);
+                    for (uint32 entry : spawnEntries)
                         if (entry && sTargets.count(entry))
                             sMovingEntries.insert(entry);
+                }
             }
 
             // Only creatures that are in a few places: one of many in a camp or along a road is
@@ -1227,12 +1243,14 @@ namespace QuestMap
 
             std::set<std::pair<uint32, uint32>> placedBosses; // by map and entry
             std::vector<std::pair<uint32, uint32>> entries;
+            std::vector<uint32> spawnEntries;
             for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
             {
-                // A creature_multispawn spawn is one of up to three creatures, picked when it
-                // spawns: each that gives quests gets a pin.
+                // A spawn_entry spawn is one of several creatures, picked when it spawns: each
+                // that gives quests gets a pin.
+                SpawnEntries(data, spawnEntries);
                 entries.clear();
-                for (uint32 entry : { data.id, data.id2, data.id3 })
+                for (uint32 entry : spawnEntries)
                 {
                     if (!entry || !creatures.count(entry)
                         || std::any_of(entries.begin(), entries.end(), [&](auto const& e) { return e.first == entry; }))
@@ -1246,7 +1264,7 @@ namespace QuestMap
                 // The rares among them, every place kept. Spawns only a game event brings out
                 // are left out, as the addon's own list leaves them out.
                 entries.clear();
-                for (uint32 entry : { data.id, data.id2, data.id3 })
+                for (uint32 entry : spawnEntries)
                 {
                     CreatureTemplate const* creature = entry ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
                     if (!creature || (creature->rank != RANK_RARE_ELITE && creature->rank != RANK_RARE)
@@ -1763,7 +1781,7 @@ namespace QuestMap
             if (rare.pooled && !map->GetPoolData().IsSpawnedObject<Creature>(rare.spawn))
                 return false;
 
-            // A loaded spawn may be a creature_multispawn one that came out as another entry.
+            // A loaded spawn may be a spawn_entry one that came out as another entry.
             auto& loaded = map->GetCreatureBySpawnIdStore();
             auto range = loaded.equal_range(rare.spawn);
             if (range.first != range.second)
@@ -2039,7 +2057,7 @@ namespace QuestMap
                 auto range = loaded.equal_range(target.spawn);
                 if (range.first != range.second)
                 {
-                    // A creature_multispawn spawn may have come out as another creature.
+                    // A spawn_entry spawn may have come out as another creature.
                     bool here = false;
                     for (auto itr = range.first; itr != range.second; ++itr)
                     {
