@@ -6,7 +6,6 @@ DELETE FROM `quest_poi_points` WHERE `Idx1` BETWEEN 200 AND 299;
 
 INSERT INTO `quest_poi` (`QuestID`, `id`, `ObjectiveIndex`, `MapID`, `WorldMapAreaId`, `Floor`, `Priority`, `Flags`, `VerifiedBuild`) VALUES
 (1013, 200, 4, 33, 764, 4, 0, 1, 0),
-(1014, 200, 4, 33, 764, 1, 0, 1, 0),
 (1014, 201, 4, 33, 764, 6, 0, 1, 0),
 (1098, 200, -1, 33, 764, 1, 0, 1, 0),
 (1654, 200, 6, 33, 764, 1, 0, 1, 0),
@@ -2445,7 +2444,6 @@ INSERT INTO `quest_poi` (`QuestID`, `id`, `ObjectiveIndex`, `MapID`, `WorldMapAr
 
 INSERT INTO `quest_poi_points` (`QuestID`, `Idx1`, `Idx2`, `X`, `Y`, `VerifiedBuild`) VALUES
 (1013, 200, 0, -155, 2186, 0),
-(1014, 200, 0, -219, 2153, 0),
 (1014, 201, 0, -77, 2152, 0),
 (1098, 200, 0, -218, 2151, 0),
 (1654, 200, 0, -218, 2237, 0),
