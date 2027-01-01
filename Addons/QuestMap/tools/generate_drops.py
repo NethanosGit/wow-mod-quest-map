@@ -181,7 +181,7 @@ def main():
                 SELECT s.entry, s.map, s.position_x + 0e0, s.position_y + 0e0
                 FROM (SELECT guid, id AS entry, map, position_x, position_y FROM creature
                       UNION SELECT c.guid, m.entry, c.map, c.position_x, c.position_y
-                      FROM creature c JOIN creature_multispawn m ON m.spawnId = c.guid) s
+                      FROM creature c JOIN spawn_entry m ON m.spawnType = 0 AND m.spawnId = c.guid) s
                 WHERE s.map IN {CONTINENTS} AND s.guid NOT IN
                     (SELECT guid FROM game_event_creature WHERE eventEntry > 0)"""),
             (OBJECT, f"""

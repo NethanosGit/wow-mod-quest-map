@@ -15,7 +15,7 @@ shows, and the server answers with the ones whose quests you can take right now.
 - **Creatures and objects.** Quest-starting objects (wanted posters, books) count too.
 - **What you can see.** Spawns from game events only while the event runs (holiday quests and
   their givers included); phasing on the map you stand in; hostile factions left out. A
-  `creature_multispawn` spawn gets a pin for each of its creatures that gives quests.
+  `spawn_entry` spawn gets a pin for each of its creatures that gives quests.
 - **mod-individual-progression.** Givers that IP's visibility scripts (`npc_ipp_*`, `gobject_ipp_*`)
   hide at your progression are left out, and so is Outland before TBC and Northrend before WotLK.
   Quests that IP gates by condition are covered by the conditions check.
@@ -47,6 +47,9 @@ was written for and which lacks some of that, such as handing the quest tracker'
 QuestMap. Without this module DragonUI simply shows no quest givers.
 
 ## Install
+
+Needs an AzerothCore from 18 December 2026 or newer (from 1 January 2027 for the playerbots version):
+older ones don't compile with this module.
 
 ```bash
 cd azerothcore/modules

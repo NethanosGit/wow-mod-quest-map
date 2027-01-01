@@ -62,7 +62,7 @@ def load_paths(args, wanted=GIVERS):
                IF(s.MovementType = 2, COALESCE(IF(a.guid IS NULL, ta.path_id, a.path_id), 0), 0)
         FROM (SELECT guid, id AS entry, map, position_x, position_y, MovementType FROM creature
               UNION SELECT c.guid, m.entry, c.map, c.position_x, c.position_y, c.MovementType
-              FROM creature c JOIN creature_multispawn m ON m.spawnId = c.guid) s
+              FROM creature c JOIN spawn_entry m ON m.spawnType = 0 AND m.spawnId = c.guid) s
         JOIN {wanted} ON g.id = s.entry
         JOIN creature_template t ON t.entry = s.entry
         LEFT JOIN creature_addon a ON a.guid = s.guid
