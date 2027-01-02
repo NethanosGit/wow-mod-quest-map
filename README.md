@@ -29,7 +29,7 @@ shows, and the server answers with the ones whose quests you can take right now.
   it, and a dungeon's floor what is on that floor. The client's own Wrath dungeon maps need no patch.
   A dungeon's rares and chests are those of the instance you are in.
 - **Quest markers in dungeons and raids.** The game's own data has next to none for Classic and Burning
-  Crusade dungeons. [SQL](#dungeon-quest-markers) adds them for 631 quests: the usual numbers, and the "?"
+  Crusade dungeons. [SQL](#dungeon-quest-markers) adds them for 647 quests: the usual numbers, and the "?"
   of a hand-in, on the dungeon's map. They are the client's own markers, so they need no addon.
 - **Repeatable and trivial quests** are flagged, so the addon can draw a blue "!" or hide the grey
   low-level ones (`Quests.LowLevelHideDiff`).
@@ -72,6 +72,7 @@ game's rows, but it clears that range first: move any markers of your own out of
 
 - The places are where the targets and quest NPCs spawn, with
   [mod-individual-progression](https://github.com/Grimfeather/mod-individual-progression) and without.
+- Quests that a script or a place completes are marked where that happens, and escorts where they end.
 - Left out: items that most of a dungeon's creatures drop, such as Zul'Gurub's coins, and targets that
   only a script or an event brings.
 - **Without Project Reforged's or Trimitor's maps**, the Classic and Burning Crusade markers have no map
