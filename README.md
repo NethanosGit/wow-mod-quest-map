@@ -73,6 +73,7 @@ game's rows, but it clears that range first: move any markers of your own out of
 - The places are where the targets and quest NPCs spawn, with
   [mod-individual-progression](https://github.com/Grimfeather/mod-individual-progression) and without.
 - Quests that a script or a place completes are marked where that happens, and escorts where they end.
+- One set is outdoors: the wind stones of Silithus, for the six quests of the Abyssal Council.
 - Left out: items that most of a dungeon's creatures drop, such as Zul'Gurub's coins, and targets that
   only a script or an event brings.
 - **Without Project Reforged's or Trimitor's maps**, the Classic and Burning Crusade markers have no map
